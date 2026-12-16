@@ -1,3 +1,4 @@
+import { INDIA_STATE_COORDS } from './indiaStates.ts';
 import type {
   CropDiagnosisResult,
   CropDiscoveryResult,
@@ -73,14 +74,22 @@ export function resolveDistrictCoords(district: string, state: string): District
     (d) => d.district.toLowerCase() === normD || (normD && d.district.toLowerCase().includes(normD))
   );
   if (exact) return exact;
-  const byState = INDIAN_DISTRICT_COORDS.find((d) => d.state.toLowerCase() === normS);
-  if (byState) return { ...byState, district: district || byState.district };
+  const byStateGeo = INDIA_STATE_COORDS.find((s) => s.state.toLowerCase() === normS);
+  if (byStateGeo) {
+    return {
+      district: district || byStateGeo.state,
+      state: byStateGeo.state,
+      lat: byStateGeo.lat,
+      lon: byStateGeo.lon,
+      agroZone: byStateGeo.agroZone,
+    };
+  }
   return {
     district: district || 'Nagpur',
     state: state || 'Maharashtra',
     lat: 21.1458,
     lon: 79.0882,
-    agroZone: 'Central India Mixed Cropping Region',
+    agroZone: 'Indian Mixed Agro-Climatic Region',
   };
 }
 
@@ -226,6 +235,85 @@ export function getDemoDiagnosisResult(lang: SupportedLanguage, district: string
     kvkGuidance: `Recommended to consult ${district || 'your district'} Krishi Vigyan Kendra (KVK) if leaf spots spread above 20% of upper canopy or if bolls begin shedding.`,
     category: 'crop_disease',
     primaryIssueShort: 'Cotton foliar yellowing & early leaf spot (sample case)',
+    success: true,
+    crop_name: isMr ? 'कापूस (Cotton - Gossypium hirsutum)' : isHi ? 'कपास (Cotton - Gossypium hirsutum)' : 'Cotton (Gossypium hirsutum)',
+    image_observations: isMr
+      ? [
+          'खालच्या व मधल्या पानांवर फिकट पिवळसर छटा व शिरांमधील पिवळेपणा',
+          'काही पानांवर लहान तपकिरी ठिपके (Alternaria / Cercospora सारखे लक्षण)',
+        ]
+      : isHi
+      ? [
+          'निचली और मध्य पत्तियों पर हल्का पीलापन तथा नसों के बीच पीलापन',
+          'कुछ पत्तियों पर छोटे भूरे धब्बे (Alternaria / Cercospora जैसे लक्षण)',
+        ]
+      : [
+          'Mild chlorosis across lower-to-mid canopy leaves with subtle interveinal mottling',
+          'Scattered small circular tan-brown necrotic leaf spots with darker margins',
+        ],
+    possible_problems: [
+      {
+        name: 'Early Alternaria / Cercospora foliar leaf spot with N/Mg deficiency',
+        confidence: 'moderate',
+        reason: 'Small circular spots combined with lower canopy chlorosis.',
+      },
+      {
+        name: 'Root-zone moisture stress or temporary waterlogging',
+        confidence: 'low',
+        reason: 'Poor drainage reduces nutrient absorption in black cotton soils.',
+      },
+    ],
+    additional_information_needed: [
+      'Crop age in days after sowing (DAS) and cotton variety/hybrid',
+      'Inspection of leaf undersides for sucking pests (jassids/whitefly)',
+      'Soil pH and available Nitrogen/Magnesium test values',
+    ],
+    solutions: [
+      {
+        title: isMr
+          ? 'शेतातील निचरा सुधारणा, रोगट पाने काढणे व सेंद्रिय पोषण व्यवस्थापन'
+          : isHi
+          ? 'खेत में जल निकासी सुधार, संक्रमित पत्तियां हटाना और जैविक पोषण प्रबंधन'
+          : 'Field Drainage Correction, Phytosanitation & Organic Micronutrient Support',
+        steps: [
+          'Clear blocked drainage channels along cotton rows.',
+          'Collect and bury heavily spotted lower leaves away from bunds.',
+          'Install 6–8 yellow sticky traps/acre if sucking pests are present.',
+        ],
+        required_materials: ['Hand hoe / spade', 'Yellow sticky traps', 'Well-decomposed vermicompost/FYM'],
+        estimated_cost_inr: 'INR 450 - 900 per acre',
+        benefits: ['Slows leaf spot progression within 7–10 days', 'Improves root oxygenation naturally'],
+        risks: ['Insufficient alone if severe blight or acute NPK deficiency exists'],
+        time_required: '1–2 days labor; visual recovery in 10–14 days',
+      },
+      {
+        title: isMr
+          ? 'माती परीक्षण आधारित खत सुधारणा व KVK प्रमाणित एकात्मिक कीड-रोग नियंत्रण'
+          : isHi
+          ? 'मिट्टी जांच आधारित पोषण सुधार एवं KVK प्रमाणित समेकित रोग-कीट प्रबंधन (IPM)'
+          : 'Soil-Test Guided Nutrient Correction & KVK-Approved Targeted IPM',
+        steps: [
+          'Take 4–5 affected leaves and topsoil sample to nearest KVK lab.',
+          'Verify Economic Threshold Level (ETL) before any chemical spray.',
+          'Apply only CIBRC-approved label-dose sprays or soil amendments guided by KVK.',
+        ],
+        required_materials: ['KVK soil/pathology test', 'KVK-recommended bio-control or nutrient amendment'],
+        estimated_cost_inr: 'INR 1,100 - 2,200 per acre',
+        benefits: ['Targets exact limiting nutrient or pathogen', 'Prevents unnecessary pesticide expense'],
+        risks: ['Do not mix incompatible chemical sprays without jar test and KVK guidance'],
+        time_required: '2–4 days for KVK test + application',
+      },
+    ],
+    expert_verification_required: true,
+    references: [
+      'ICAR-Central Institute for Cotton Research (CICR), Nagpur — Integrated Crop & Disease Management Advisory',
+      'DAC&FW Soil Health Card Reference Thresholds',
+    ],
+    summary: isMr
+      ? 'कापसाच्या पानांवर सुरुवातीचा पानठिपका व नत्र/मॅग्नेशियम कमतरतेची लक्षणे दिसतात. शेतातील निचरा सुधारून व केव्हीके सल्ल्याने माती तपासणी करणे सुरक्षित ठरेल.'
+      : isHi
+      ? 'कपास की पत्तियों पर शुरुआती पत्ता धब्बा और नाइट्रोजन/मैग्नीशियम की कमी के संकेत हैं। जल निकासी सुधारें और सटीक पुष्टि के लिए नजदीकी KVK से सलाह लें।'
+      : 'Cotton foliage shows early leaf spotting and mild chlorosis. Because visual symptoms overlap with nutrient stress, start low-cost drainage and leaf sanitation while confirming with your local KVK.',
   };
 }
 
@@ -381,26 +469,40 @@ export function getDemoReportResult(
   };
 }
 
-export function getDemoCropDiscoveryResult(district: string, state: string): CropDiscoveryResult {
+export function getDemoCropDiscoveryResult(
+  lang: SupportedLanguage,
+  district: string,
+  state: string
+): CropDiscoveryResult {
+  const isMr = lang === 'mr';
+  const isHi = lang === 'hi';
   return {
     analysisMode: 'demo_sample',
     modelUsed: 'Demonstration Sample (ICAR Regional Opportunity Matrix)',
-    regionalContext: `Sample diversification options tailored for ${district || 'Nagpur'}, ${state || 'Maharashtra'} (medium black soil, seasonal irrigation). Market prices vary by mandi and season.`,
+    regionalContext: isMr
+      ? `${district || 'Nagpur'}, ${state || 'Maharashtra'} साठी नमुना पीक विविधता पर्याय (मध्यम काळी जमीन व हंगामी सिंचन). बाजारभाव हंगामानुसार बदलू शकतात.`
+      : isHi
+      ? `${district || 'Nagpur'}, ${state || 'Maharashtra'} के लिए नमूना फसल विविधीकरण विकल्प (मध्यम काली मिट्टी व मौसमी सिंचाई)। मंडी भाव मौसम के अनुसार बदल सकते हैं।`
+      : `Sample diversification options tailored for ${district || 'Nagpur'}, ${state || 'Maharashtra'} (medium black soil, seasonal irrigation). Market prices vary by mandi and season.`,
     opportunities: [
       {
-        name: 'Turmeric + Pigeonpea (Tur) / Drumstick Agroforestry Intercrop',
+        name: isMr
+          ? 'हळद + तूर / शेवगा आंतरपीक पद्धती'
+          : isHi
+          ? 'हल्दी + अरहर (तूर) / सहजन अंतर्वर्ती खेती'
+          : 'Turmeric + Pigeonpea (Tur) / Drumstick Agroforestry Intercrop',
         category: 'Intercropping',
-        cropDuration: '8–9 months (Turmeric), 5–6 months (Tur)',
+        cropDuration: isMr ? '८-९ महिने (हळद), ५-६ महिने (तूर)' : isHi ? '8-9 माह (हल्दी), 5-6 माह (अरहर)' : '8–9 months (Turmeric), 5–6 months (Tur)',
         estimatedCultivationCostInr: 'INR 45,000 - 65,000 per acre (seed rhizomes are primary cost)',
-        waterRequirement: 'Moderate; performs best with micro-drip and raised beds',
-        soilSuitability: 'Well-drained loamy or medium black soil without waterlogging',
+        waterRequirement: isMr ? 'मध्यम; ठिबक सिंचन व गादीवाफ्यावर उत्तम' : isHi ? 'मध्यम; ड्रिप सिंचाई और उठी हुई क्यारी में बेहतर' : 'Moderate; performs best with micro-drip and raised beds',
+        soilSuitability: isMr ? 'पाण्याचा चांगला निचरा होणारी मध्यम काळी किंवा पोयट्याची जमीन' : isHi ? 'अच्छी जल निकासी वाली दोमट या मध्यम काली मिट्टी' : 'Well-drained loamy or medium black soil without waterlogging',
         potentialBuyers: 'Regional APMC spice mandis (Sangli/Nizamabad/Erode traders), FPO collectives, spice processors',
-        processingOpportunities: 'Solar boiling, polishing, and turmeric powder packaging adds 25–40% value over raw rhizomes',
+        processingOpportunities: isMr ? 'सौर वाळवणूक, पॉलिशिंग व हळद पावडर पॅकिंगमुळे २५-४०% अधिक दर मिळतो' : isHi ? 'सोलर सुखाना, पॉलिशिंग और हल्दी पाउडर पैकिंग से 25-40% अतिरिक्त मूल्य मिलता है' : 'Solar boiling, polishing, and turmeric powder packaging adds 25–40% value over raw rhizomes',
         marketRisks: 'Rhizome rot in poorly drained clay soils; price swings across harvest seasons—no guaranteed minimum return.',
         agronomicNotes: 'Select high-curcumin ICAR-IISR varieties (e.g., IISR Pragati) sourced from certified disease-free seed nurseries.',
       },
       {
-        name: 'Lemongrass (Cymbopogon flexuosus) — Aromatic Plant',
+        name: isMr ? 'गवती चहा (Lemongrass) — सुगंधी वनस्पती' : isHi ? 'लेमनग्रास (गंधतृण) — सुगंधित फसल' : 'Lemongrass (Cymbopogon flexuosus) — Aromatic Plant',
         category: 'Medicinal & Aromatic',
         cropDuration: 'Perennial (3–4 harvests/year for 4–5 years)',
         estimatedCultivationCostInr: 'INR 18,000 - 28,000 per acre (Year 1 slips)',
@@ -412,7 +514,7 @@ export function getDemoCropDiscoveryResult(district: string, state: string): Cro
         agronomicNotes: 'Unpalatable to stray cattle and wild boar, reducing crop-protection losses.',
       },
       {
-        name: 'Ashwagandha (Withania somnifera) — Medicinal Dryland Crop',
+        name: isMr ? 'अश्वगंधा — कोरडवाहू औषधी पीक' : isHi ? 'अश्वगंधा — कम पानी वाली औषधीय फसल' : 'Ashwagandha (Withania somnifera) — Medicinal Dryland Crop',
         category: 'Medicinal & Aromatic',
         cropDuration: '150–170 days (Late Kharif / Rabi)',
         estimatedCultivationCostInr: 'INR 10,000 - 16,000 per acre',
@@ -424,7 +526,7 @@ export function getDemoCropDiscoveryResult(district: string, state: string): Cro
         agronomicNotes: 'Ideal low-input crop for rainfed tracts where cotton/soybean yields suffer in deficit monsoon years.',
       },
       {
-        name: 'Cotton-Stalk / Crop-Residue Briquetting & Mushroom Substrate Unit',
+        name: isMr ? 'पिकांच्या काडी-कचऱ्यापासून मशरूम व ब्रिकेटिंग युनिट' : isHi ? 'फसल अवशेष ब्रिकेटिंग एवं ऑयस्टर मशरूम इकाई' : 'Cotton-Stalk / Crop-Residue Briquetting & Mushroom Substrate Unit',
         category: 'Agri-Waste Business',
         cropDuration: 'Year-round post-harvest enterprise',
         estimatedCultivationCostInr: 'INR 25,000 - 80,000 (small shredder/oyster mushroom shed)',
@@ -436,7 +538,10 @@ export function getDemoCropDiscoveryResult(district: string, state: string): Cro
         agronomicNotes: 'KVKs offer free 5-day training certificates for rural youth and women SHGs.',
       },
     ],
-    riskDisclaimer:
-      'FarmSetu never guarantees market prices or profits. Start on a small trial plot (0.25–0.5 acre), verify buyer contracts, and consult your nearest KVK or FPO before shifting major acreage.',
+    riskDisclaimer: isMr
+      ? 'फार्मसेतु बाजारभावाची किंवा नफ्याची हमी देत नाही. मोठ्या क्षेत्रावर लागवड करण्यापूर्वी ०.२५-०.५ एकरवर चाचणी घ्या व केव्हीके किंवा एफपीओशी संपर्क साधा.'
+      : isHi
+      ? 'फार्मसेतु मंडी भाव या मुनाफे की गारंटी नहीं देता है। बड़े क्षेत्र में बुवाई से पहले 0.25-0.5 एकड़ में परीक्षण करें और KVK या FPO से परामर्श लें।'
+      : 'FarmSetu never guarantees market prices or profits. Start on a small trial plot (0.25–0.5 acre), verify buyer contracts, and consult your nearest KVK or FPO before shifting major acreage.',
   };
 }

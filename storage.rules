@@ -1,0 +1,45 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Global deny by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAllowedImageOrPdf() {
+      return request.resource != null &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('^(image/(jpeg|png|webp)|application/pdf)$');
+    }
+
+    function isAllowedPublication() {
+      return request.resource != null &&
+        request.resource.size <= 10 * 1024 * 1024 &&
+        request.resource.contentType.matches('^(application/pdf|image/(jpeg|png))$');
+    }
+
+    // Verified ICAR / KVK / University publications uploaded by Research or Super Admins
+    match /knowledge_publications/{fileName} {
+      allow get: if true;
+      allow list: if false;
+      allow write: if isSignedIn() && isAllowedPublication() &&
+        firestore.exists(/databases/(ai-studio-57df8f57-cbf3-41de-bb03-4ce769634d22)/documents/admins/$(request.auth.uid)) &&
+        firestore.get(/databases/(ai-studio-57df8f57-cbf3-41de-bb03-4ce769634d22)/documents/admins/$(request.auth.uid)).data.active == true &&
+        firestore.get(/databases/(ai-studio-57df8f57-cbf3-41de-bb03-4ce769634d22)/documents/admins/$(request.auth.uid)).data.role in ['super_admin', 'research_admin'];
+    }
+
+    // Optional farmer follow-up media (only single-object access via unguessable >= 24 char recordId)
+    match /farmer_uploads/{recordId}/{fileName} {
+      allow get: if recordId.size() >= 24 && recordId.matches('^[a-zA-Z0-9_\\-]+$');
+      allow list: if false;
+      allow create: if recordId.size() >= 24 && recordId.matches('^[a-zA-Z0-9_\\-]+$') && isAllowedImageOrPdf();
+      allow delete: if isSignedIn() &&
+        firestore.exists(/databases/(ai-studio-57df8f57-cbf3-41de-bb03-4ce769634d22)/documents/admins/$(request.auth.uid)) &&
+        firestore.get(/databases/(ai-studio-57df8f57-cbf3-41de-bb03-4ce769634d22)/documents/admins/$(request.auth.uid)).data.role == 'super_admin';
+    }
+  }
+}

@@ -4,8 +4,14 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import {
+  classifyGeminiError,
+  DiagnosisAiError,
+} from './server/ai/geminiProvider.ts';
+import {
   geminiProvider,
+  generateKnowledgeBaseDraft,
   getRegisteredProviders,
+  recordEstimatedAiCost,
   runtimeUsageMetrics,
 } from './server/ai/providerRegistry.ts';
 import type {
@@ -24,19 +30,26 @@ import {
   INDIAN_DISTRICT_COORDS,
   resolveDistrictCoords,
 } from './server/knowledge/agriculturalStandards.ts';
+import {
+  type AdminRequest,
+  fetchResearchInsightsForExport,
+  fetchVerifiedKnowledgeEntries,
+  requireAdminRole,
+  writeServerAuditLog,
+} from './server/middleware/adminAuth.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = 3000;
-const MAX_FILE_BYTES = 5 * 1024 * 1024; // 5 MB per file
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_CROP_IMAGES = 3;
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const ALLOWED_REPORT_MIMES = new Set(['image/jpeg', 'image/png', 'application/pdf']);
 
-// In-memory sliding-window rate limiter (IP -> timestamps)
 const rateBuckets = new Map<string, number[]>();
 const RATE_WINDOW_MS = 60_000;
-const RATE_MAX_REQUESTS = 20;
+const RATE_MAX_REQUESTS = 25;
 
 function rateLimitMiddleware(req: Request, res: Response, next: NextFunction) {
   const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || 'unknown';
@@ -44,8 +57,8 @@ function rateLimitMiddleware(req: Request, res: Response, next: NextFunction) {
   const history = (rateBuckets.get(clientIp) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
   if (history.length >= RATE_MAX_REQUESTS) {
     res.status(429).json({
+      code: 'QUOTA_EXCEEDED',
       error: 'Too many requests. Please wait a minute before submitting another analysis.',
-      code: 'RATE_LIMIT_EXCEEDED',
     });
     return;
   }
@@ -58,18 +71,10 @@ function verifyMagicBytes(base64Data: string, mimeType: string): boolean {
   try {
     const clean = base64Data.replace(/^data:[^;]+;base64,/, '');
     const buf = Buffer.from(clean.slice(0, 64), 'base64');
-    if (mimeType === 'image/jpeg') {
-      return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
-    }
-    if (mimeType === 'image/png') {
-      return buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
-    }
-    if (mimeType === 'image/webp') {
-      return buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP';
-    }
-    if (mimeType === 'application/pdf') {
-      return buf.length >= 4 && buf.toString('ascii', 0, 4) === '%PDF';
-    }
+    if (mimeType === 'image/jpeg') return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    if (mimeType === 'image/png') return buf.length >= 4 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+    if (mimeType === 'image/webp') return buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP';
+    if (mimeType === 'application/pdf') return buf.length >= 4 && buf.toString('ascii', 0, 4) === '%PDF';
     return false;
   } catch {
     return false;
@@ -83,30 +88,49 @@ function validateUploadedFile(
 ): UploadedFilePayload | undefined {
   if (!file) return undefined;
   if (typeof file !== 'object') {
-    throw new Error(`Invalid ${label} upload format.`);
+    throw new DiagnosisAiError('SERVER_ERROR', 400, `Invalid ${label} upload format.`, false);
   }
   const f = file as Record<string, unknown>;
   const name = typeof f.name === 'string' ? f.name.slice(0, 120) : 'upload';
-  const mimeType = typeof f.mimeType === 'string' ? f.mimeType : '';
+  const rawMime = typeof f.mimeType === 'string' ? f.mimeType.toLowerCase() : '';
+  const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
   const rawBase64 = typeof f.base64Data === 'string' ? f.base64Data : '';
   const cleanBase64 = rawBase64.replace(/^data:[^;]+;base64,/, '');
 
   if (!allowedMimes.has(mimeType)) {
-    throw new Error(`Unsupported ${label} file type (${mimeType || 'unknown'}). Allowed: ${Array.from(allowedMimes).join(', ')}.`);
+    throw new DiagnosisAiError(
+      'SERVER_ERROR',
+      400,
+      `Unsupported ${label} format (${mimeType || 'unknown'}). Allowed: JPEG, JPG, PNG, WebP${allowedMimes.has('application/pdf') ? ', PDF' : ''}.`,
+      false
+    );
   }
   const byteLength = Buffer.byteLength(cleanBase64, 'base64');
-  if (byteLength <= 0 || byteLength > MAX_FILE_BYTES) {
-    throw new Error(`${label} file size exceeds the 5 MB limit.`);
+  if (byteLength <= 0) {
+    throw new DiagnosisAiError(
+      'SERVER_ERROR',
+      400,
+      `${label} image data is empty or missing.`,
+      false
+    );
+  }
+  if (byteLength > MAX_IMAGE_BYTES) {
+    throw new DiagnosisAiError(
+      'SERVER_ERROR',
+      400,
+      `${label} file size exceeds the 10 MB limit.`,
+      false
+    );
   }
   if (!verifyMagicBytes(cleanBase64, mimeType)) {
-    throw new Error(`${label} file content does not match declared ${mimeType} signature.`);
+    throw new DiagnosisAiError(
+      'SERVER_ERROR',
+      400,
+      `${label} file content does not match declared ${mimeType} image signature.`,
+      false
+    );
   }
-  return {
-    name,
-    mimeType,
-    base64Data: cleanBase64,
-    sizeBytes: byteLength,
-  };
+  return { name, mimeType, base64Data: cleanBase64, sizeBytes: byteLength };
 }
 
 function normalizeLanguage(lang: unknown): SupportedLanguage {
@@ -118,23 +142,11 @@ async function fetchDistrictWeather(district: string, state: string) {
   runtimeUsageMetrics.weatherLookups += 1;
   try {
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${geo.lat}&longitude=${geo.lon}&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m&daily=precipitation_sum,temperature_2m_max,temperature_2m_min&timezone=Asia%2FKolkata&forecast_days=3`;
-    const resp = await fetch(url, { signal: AbortSignal.timeout(4500) });
-    if (!resp.ok) {
-      throw new Error(`Weather API status ${resp.status}`);
-    }
+    const resp = await fetch(url, { signal: AbortSignal.timeout(2200) });
+    if (!resp.ok) throw new Error(`Weather API status ${resp.status}`);
     const data = (await resp.json()) as {
-      current?: {
-        temperature_2m?: number;
-        relative_humidity_2m?: number;
-        precipitation?: number;
-        wind_speed_10m?: number;
-      };
-      daily?: {
-        time?: string[];
-        precipitation_sum?: number[];
-        temperature_2m_max?: number[];
-        temperature_2m_min?: number[];
-      };
+      current?: { temperature_2m?: number; relative_humidity_2m?: number; wind_speed_10m?: number };
+      daily?: { precipitation_sum?: number[] };
     };
     const temp = data.current?.temperature_2m;
     const humidity = data.current?.relative_humidity_2m;
@@ -174,12 +186,12 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '25mb' }));
 
+  // Public health endpoint (exposes zero admin details or secrets)
   app.get('/api/health', (_req, res) => {
     res.json({
       status: 'ok',
       geminiConfigured: geminiProvider.isConfigured(),
       providers: getRegisteredProviders(),
-      usage: runtimeUsageMetrics,
     });
   });
 
@@ -198,7 +210,24 @@ async function startServer() {
     res.json(weather);
   });
 
+  // --- Farmer Public AI Endpoints (No registration required) ---
   app.post('/api/diagnose', rateLimitMiddleware, async (req, res) => {
+    const wantsStream =
+      req.query.stream === '1' ||
+      String(req.headers.accept || '').includes('text/event-stream');
+
+    const abortController = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        abortController.abort();
+      }
+    });
+
+    const sendSseEvent = (event: string, payload: unknown) => {
+      if (!wantsStream || res.writableEnded) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
+
     try {
       const body = req.body as Record<string, unknown>;
       const district = typeof body.district === 'string' ? body.district.trim().slice(0, 120) : '';
@@ -211,7 +240,14 @@ async function startServer() {
       const language = normalizeLanguage(body.language);
       const problemDescription =
         typeof body.problemDescription === 'string' ? body.problemDescription.trim().slice(0, 2000) : '';
-      const rawImages = Array.isArray(body.cropImages) ? body.cropImages.slice(0, 4) : [];
+      const rawImages = Array.isArray(body.cropImages) ? body.cropImages : [];
+      if (rawImages.length > MAX_CROP_IMAGES) {
+        res.status(400).json({
+          error: `Maximum ${MAX_CROP_IMAGES} crop photographs are allowed per analysis.`,
+        });
+        return;
+      }
+
       const cropImages: UploadedFilePayload[] = [];
       for (let i = 0; i < rawImages.length; i++) {
         const validated = validateUploadedFile(rawImages[i], ALLOWED_IMAGE_MIMES, `crop photo #${i + 1}`);
@@ -228,26 +264,51 @@ async function startServer() {
         return;
       }
 
-      const useDemo = body.demoMode === true;
-      if (useDemo) {
+      if (body.demoMode === true) {
         runtimeUsageMetrics.demoFallbackCalls += 1;
-        res.json(getDemoDiagnosisResult(language, district, state));
+        const demoPayload = getDemoDiagnosisResult(language, district, state);
+        if (wantsStream) {
+          res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache, no-transform');
+          res.setHeader('X-Accel-Buffering', 'no');
+          sendSseEvent('progress', { stage: 'completed' });
+          sendSseEvent('result', demoPayload);
+          res.end();
+          return;
+        }
+        res.json(demoPayload);
         return;
       }
 
       if (!geminiProvider.isConfigured()) {
         res.status(503).json({
           code: 'API_NOT_CONFIGURED',
-          error:
-            'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets, or run labelled Demonstration Mode.',
+          error: 'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets, or run labelled Demonstration Mode.',
         });
         return;
       }
 
-      const weather = await fetchDistrictWeather(district, state);
+      if (wantsStream) {
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.flushHeaders?.();
+        sendSseEvent('progress', { stage: 'examining' });
+      }
+
+      const [weather, verifiedKnowledge] = await Promise.all([
+        fetchDistrictWeather(district, state),
+        Promise.race([
+          fetchVerifiedKnowledgeEntries(problemDescription),
+          new Promise<never[]>((resolve) => setTimeout(() => resolve([]), 1800)),
+        ]),
+      ]);
+
       const diagReq: FarmerDiagnosisRequest = {
         farmerName: typeof body.farmerName === 'string' ? body.farmerName.trim().slice(0, 120) : undefined,
         village: typeof body.village === 'string' ? body.village.trim().slice(0, 120) : undefined,
+        taluka: typeof body.taluka === 'string' ? body.taluka.trim().slice(0, 120) : undefined,
         district,
         state,
         pinCode: typeof body.pinCode === 'string' ? body.pinCode.trim().slice(0, 12) : undefined,
@@ -257,17 +318,72 @@ async function startServer() {
         soilReport,
         waterReport,
         weatherSummary: weather.summary,
+        verifiedKnowledge,
       };
 
       runtimeUsageMetrics.totalAiRequests += 1;
       runtimeUsageMetrics.diagnoseCalls += 1;
-      const result = await geminiProvider.diagnoseCrop(diagReq);
-      res.json({ ...result, weather });
+      recordEstimatedAiCost(2000 + cropImages.length * 450);
+
+      // Transient retry (max 2 retries with exponential backoff) before emitting result or terminal error
+      let result = null;
+      const maxAttempts = 3;
+      let lastErr: unknown = null;
+      let lastEmittedStage = wantsStream ? 'examining' : '';
+
+      const emitStageOnce = (stage: string) => {
+        if (stage !== lastEmittedStage) {
+          lastEmittedStage = stage;
+          sendSseEvent('progress', { stage });
+        }
+      };
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          result = await geminiProvider.diagnoseCropStream(
+            diagReq,
+            (stage) => emitStageOnce(stage),
+            abortController.signal
+          );
+          break;
+        } catch (err) {
+          lastErr = err;
+          const classified = classifyGeminiError(err);
+          if (!classified.transient || attempt >= maxAttempts || abortController.signal.aborted) {
+            throw classified;
+          }
+          await new Promise((r) => setTimeout(r, 1000 * attempt));
+        }
+      }
+
+      if (!result) throw classifyGeminiError(lastErr);
+
+      const finalPayload = { ...result, weather };
+      if (wantsStream) {
+        emitStageOnce('completed');
+        sendSseEvent('result', finalPayload);
+        res.end();
+      } else {
+        res.json(finalPayload);
+      }
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to process crop diagnosis.';
-      runtimeUsageMetrics.lastError = message;
-      const status = message.includes('exceeds') || message.includes('Unsupported') || message.includes('signature') ? 400 : 500;
-      res.status(status).json({ error: message });
+      const classified = classifyGeminiError(err);
+      runtimeUsageMetrics.lastError = classified.message;
+      if (wantsStream && res.headersSent) {
+        sendSseEvent('error', {
+          code: classified.code,
+          statusCode: classified.statusCode,
+          transient: classified.transient,
+          error: classified.message,
+        });
+        res.end();
+      } else {
+        res.status(classified.statusCode).json({
+          code: classified.code,
+          transient: classified.transient,
+          error: classified.message,
+        });
+      }
     }
   });
 
@@ -305,8 +421,7 @@ async function startServer() {
       if (!geminiProvider.isConfigured()) {
         res.status(503).json({
           code: 'API_NOT_CONFIGURED',
-          error:
-            'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets, or run labelled Demonstration Mode.',
+          error: 'GEMINI_API_KEY is not configured on the server.',
         });
         return;
       }
@@ -322,6 +437,7 @@ async function startServer() {
 
       runtimeUsageMetrics.totalAiRequests += 1;
       runtimeUsageMetrics.reportCalls += 1;
+      recordEstimatedAiCost(2100);
       const result = await geminiProvider.analyzeReport(reportReq);
       res.json(result);
     } catch (err) {
@@ -345,15 +461,14 @@ async function startServer() {
       const language = normalizeLanguage(body.language);
       if (body.demoMode === true) {
         runtimeUsageMetrics.demoFallbackCalls += 1;
-        res.json(getDemoCropDiscoveryResult(district, state));
+        res.json(getDemoCropDiscoveryResult(language, district, state));
         return;
       }
 
       if (!geminiProvider.isConfigured()) {
         res.status(503).json({
           code: 'API_NOT_CONFIGURED',
-          error:
-            'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets, or run labelled Demonstration Mode.',
+          error: 'GEMINI_API_KEY is not configured on the server.',
         });
         return;
       }
@@ -380,6 +495,7 @@ async function startServer() {
 
       runtimeUsageMetrics.totalAiRequests += 1;
       runtimeUsageMetrics.cropDiscoveryCalls += 1;
+      recordEstimatedAiCost(1900);
       const result = await geminiProvider.discoverCrops(discoveryReq);
       res.json(result);
     } catch (err) {
@@ -388,6 +504,122 @@ async function startServer() {
       res.status(500).json({ error: message });
     }
   });
+
+  // --- Protected Server-Side Administrator Endpoints (/api/admin/*) ---
+  app.get(
+    '/api/admin/session',
+    requireAdminRole(['super_admin', 'research_admin', 'data_analyst', 'support_admin']),
+    async (req: AdminRequest, res: Response) => {
+      res.json({
+        authenticated: true,
+        admin: {
+          uid: req.adminUser!.uid,
+          email: req.adminUser!.email,
+          displayName: req.adminUser!.displayName,
+          role: req.adminUser!.role,
+          active: req.adminUser!.active,
+        },
+      });
+    }
+  );
+
+  app.get(
+    '/api/admin/telemetry',
+    requireAdminRole(['super_admin', 'research_admin', 'data_analyst', 'support_admin']),
+    async (_req: AdminRequest, res: Response) => {
+      res.json({
+        providers: getRegisteredProviders(),
+        usage: runtimeUsageMetrics,
+        rateLimit: { windowMs: RATE_WINDOW_MS, maxRequestsPerIp: RATE_MAX_REQUESTS },
+        maxUploadBytes: MAX_IMAGE_BYTES,
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/export-research-csv',
+    rateLimitMiddleware,
+    requireAdminRole(['super_admin', 'research_admin', 'data_analyst']),
+    async (req: AdminRequest, res: Response) => {
+      try {
+        const body = req.body as Record<string, unknown>;
+        const filters = {
+          state: typeof body.state === 'string' ? body.state.trim() : undefined,
+          district: typeof body.district === 'string' ? body.district.trim() : undefined,
+          crop: typeof body.crop === 'string' ? body.crop.trim() : undefined,
+          category: typeof body.category === 'string' ? body.category.trim() : undefined,
+        };
+
+        const rows = await fetchResearchInsightsForExport(req.adminUser!.idToken, filters);
+        const headers = [
+          'insightId',
+          'state',
+          'district',
+          'crop',
+          'category',
+          'primaryIssue',
+          'confidenceLevel',
+          'recommendedSolution',
+          'soilStatus',
+          'waterStatus',
+          'outcomeStatus',
+          'createdAt',
+        ];
+
+        const csvLines = [headers.join(',')];
+        for (const r of rows) {
+          const line = headers
+            .map((h) => {
+              const val = String(r[h] ?? '').replace(/"/g, '""');
+              return `"${val}"`;
+            })
+            .join(',');
+          csvLines.push(line);
+        }
+
+        await writeServerAuditLog({
+          idToken: req.adminUser!.idToken,
+          action: 'dataset_export',
+          actorEmail: req.adminUser!.email,
+          actorRole: req.adminUser!.role,
+          targetId: 'research_insights',
+          details: `Server-verified CSV export of ${rows.length} anonymised records (filters: ${JSON.stringify(filters)}).`,
+        });
+
+        res.json({
+          recordCount: rows.length,
+          csvContent: csvLines.join('\n'),
+          exportedAt: new Date().toISOString(),
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unable to export research dataset.';
+        res.status(500).json({ error: message });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/knowledge-ai-draft',
+    rateLimitMiddleware,
+    requireAdminRole(['super_admin', 'research_admin']),
+    async (req: AdminRequest, res: Response) => {
+      try {
+        const body = req.body as Record<string, unknown>;
+        const topic = typeof body.topic === 'string' ? body.topic.trim().slice(0, 200) : '';
+        const crop = typeof body.crop === 'string' ? body.crop.trim().slice(0, 120) : '';
+        const region = typeof body.region === 'string' ? body.region.trim().slice(0, 120) : 'Pan-India';
+        if (!topic || !crop) {
+          res.status(400).json({ error: 'Topic and Crop are required to draft knowledge guidance.' });
+          return;
+        }
+        const draft = await generateKnowledgeBaseDraft({ topic, crop, region });
+        res.json(draft);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unable to generate knowledge draft.';
+        res.status(500).json({ error: message });
+      }
+    }
+  );
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

@@ -1,0 +1,2379 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowLeft,
+  BarChart3,
+  BookOpen,
+  Building2,
+  CheckCircle2,
+  Cpu,
+  Database,
+  Download,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
+  KeyRound,
+  Lock,
+  LogOut,
+  Menu,
+  Plus,
+  RefreshCw,
+  ScrollText,
+  Search,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  UserCheck,
+  UserX,
+  Users,
+  X,
+} from 'lucide-react';
+import { INDIA_STATES_AND_UTS } from '../../data/indiaLocations';
+import {
+  auth,
+  exportResearchCsvOnServer,
+  fetchAdminPortalCollections,
+  fetchAdminTelemetryOnServer,
+  generateKnowledgeDraftOnServer,
+  removeKnowledgeEntry,
+  removeResearchInsightByAdmin,
+  reviewRdAccessRequest,
+  saveAdminUserBySuperAdmin,
+  saveSystemSettingsBySuperAdmin,
+  sendAdminPasswordReset,
+  signInAdminWithEmail,
+  signOutAdmin,
+  upsertKnowledgeEntry,
+  verifyAdminSessionOnServer,
+  type VerifiedAdminProfile,
+} from '../../lib/firebase';
+import type {
+  AIProviderInfo,
+  AdminRole,
+  AdminUserDoc,
+  AuditLogDoc,
+  FarmerRecordDoc,
+  KnowledgeEntryDoc,
+  RdAccessRequestDoc,
+  ResearchInsightDoc,
+  SystemSettingsDoc,
+} from '../../types/farmsetu';
+import { DailyTrendChart, HorizontalMetricBars, ProportionDonut } from './AdminCharts';
+
+type AdminTab =
+  | 'overview'
+  | 'consultations'
+  | 'research'
+  | 'knowledge'
+  | 'ai'
+  | 'partners'
+  | 'admins'
+  | 'settings'
+  | 'audit';
+
+interface ServerTelemetryPayload {
+  providers: AIProviderInfo[];
+  usage: {
+    totalAiRequests: number;
+    diagnoseCalls: number;
+    reportCalls: number;
+    cropDiscoveryCalls: number;
+    weatherLookups: number;
+    demoFallbackCalls: number;
+    estimatedInputTokens: number;
+    estimatedOutputTokens: number;
+    estimatedCostInr: number;
+    lastError: string | null;
+  };
+  rateLimit: { windowMs: number; maxRequestsPerIp: number };
+  maxUploadBytes: number;
+}
+
+const ROLE_LABELS: Record<AdminRole, string> = {
+  super_admin: 'Super Admin',
+  research_admin: 'Research Administrator',
+  data_analyst: 'Data Analyst',
+  support_admin: 'Support Administrator',
+};
+
+function toDateSafe(ts: unknown): Date | null {
+  if (!ts) return null;
+  if (ts instanceof Date) return ts;
+  if (typeof ts === 'string' || typeof ts === 'number') {
+    const d = new Date(ts);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof ts === 'object') {
+    const rec = ts as { toDate?: () => Date; seconds?: number };
+    if (typeof rec.toDate === 'function') return rec.toDate();
+    if (typeof rec.seconds === 'number') return new Date(rec.seconds * 1000);
+  }
+  return null;
+}
+
+function formatDateTime(ts: unknown): string {
+  const d = toDateSafe(ts);
+  if (!d) return '--';
+  return d.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function estimateCollectionBytes(docs: unknown[]): number {
+  try {
+    return new Blob([JSON.stringify(docs)]).size;
+  } catch {
+    return JSON.stringify(docs).length;
+  }
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export const AdminPortal: React.FC = () => {
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [verifiedAdmin, setVerifiedAdmin] = useState<VerifiedAdminProfile | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
+
+  // Login / Reset UI state (zero hardcoded credentials)
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [resetMode, setResetMode] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authSuccess, setAuthSuccess] = useState<string | null>(null);
+  const [showSetupGuide, setShowSetupGuide] = useState(false);
+
+  // Portal Navigation & Data
+  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [loadingData, setLoadingData] = useState(false);
+  const [actionNotice, setActionNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const [farmerRecords, setFarmerRecords] = useState<FarmerRecordDoc[]>([]);
+  const [researchInsights, setResearchInsights] = useState<ResearchInsightDoc[]>([]);
+  const [rdRequests, setRdRequests] = useState<RdAccessRequestDoc[]>([]);
+  const [knowledgeEntries, setKnowledgeEntries] = useState<KnowledgeEntryDoc[]>([]);
+  const [adminUsers, setAdminUsers] = useState<AdminUserDoc[]>([]);
+  const [systemSettings, setSystemSettings] = useState<SystemSettingsDoc | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AuditLogDoc[]>([]);
+  const [telemetry, setTelemetry] = useState<ServerTelemetryPayload | null>(null);
+
+  // Consultation Analytics Filters
+  const [consultSearch, setConsultSearch] = useState('');
+  const [consultStateFilter, setConsultStateFilter] = useState('');
+  const [consultTypeFilter, setConsultTypeFilter] = useState('');
+  const [consultConsentFilter, setConsultConsentFilter] = useState<'all' | 'consented' | 'withdrawn' | 'private'>('all');
+
+  // Research Data Management Filters
+  const [resStateFilter, setResStateFilter] = useState('');
+  const [resDistrictFilter, setResDistrictFilter] = useState('');
+  const [resCropFilter, setResCropFilter] = useState('');
+  const [resCategoryFilter, setResCategoryFilter] = useState('');
+  const [exportingCsv, setExportingCsv] = useState(false);
+
+  // Knowledge Management Form
+  const [kbStatusFilter, setKbStatusFilter] = useState<'all' | 'verified' | 'under_review' | 'outdated'>('all');
+  const [kbEditingId, setKbEditingId] = useState<string | undefined>(undefined);
+  const [kbTitle, setKbTitle] = useState('');
+  const [kbSourceType, setKbSourceType] = useState<'ICAR' | 'KVK' | 'Agricultural University' | 'CIBRC' | 'AI Draft'>('ICAR');
+  const [kbCrop, setKbCrop] = useState('');
+  const [kbRegion, setKbRegion] = useState('Pan-India');
+  const [kbSummary, setKbSummary] = useState('');
+  const [kbGuidance, setKbGuidance] = useState('');
+  const [kbRefUrl, setKbRefUrl] = useState('');
+  const [kbStatus, setKbStatus] = useState<'verified' | 'under_review' | 'outdated'>('under_review');
+  const [kbAiGenerated, setKbAiGenerated] = useState(false);
+  const [kbSaving, setKbSaving] = useState(false);
+  const [aiDraftTopic, setAiDraftTopic] = useState('');
+  const [aiDraftBusy, setAiDraftBusy] = useState(false);
+
+  // Admin Management Form (Super Admin)
+  const [newAdminUid, setNewAdminUid] = useState('');
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminName, setNewAdminName] = useState('');
+  const [newAdminRole, setNewAdminRole] = useState<AdminRole>('research_admin');
+  const [savingAdminUser, setSavingAdminUser] = useState(false);
+
+  // System Settings Form (Super Admin)
+  const [rateLimitVal, setRateLimitVal] = useState(25);
+  const [maxUploadMbVal, setMaxUploadMbVal] = useState(5);
+  const [allowDemoVal, setAllowDemoVal] = useState(true);
+  const [retentionDaysVal, setRetentionDaysVal] = useState(365);
+  const [maintenanceBannerVal, setMaintenanceBannerVal] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  // Audit Log Filter
+  const [auditSearch, setAuditSearch] = useState('');
+
+  const loadAllAdminData = useCallback(async (user: User, profile: VerifiedAdminProfile) => {
+    setLoadingData(true);
+    try {
+      const [collections, serverTel] = await Promise.all([
+        fetchAdminPortalCollections(profile.role),
+        fetchAdminTelemetryOnServer(user),
+      ]);
+      setFarmerRecords(collections.farmerRecords);
+      setResearchInsights(collections.researchInsights);
+      setRdRequests(collections.rdRequests);
+      setKnowledgeEntries(collections.knowledgeEntries);
+      setAdminUsers(collections.adminUsers);
+      setSystemSettings(collections.systemSettings);
+      setAuditLogs(collections.auditLogs);
+      setTelemetry(serverTel as ServerTelemetryPayload);
+
+      if (collections.systemSettings) {
+        setRateLimitVal(collections.systemSettings.rateLimitPerMinute);
+        setMaxUploadMbVal(collections.systemSettings.maxUploadMb);
+        setAllowDemoVal(collections.systemSettings.allowDemoFallback);
+        setRetentionDaysVal(collections.systemSettings.retentionDays);
+        setMaintenanceBannerVal(collections.systemSettings.maintenanceBanner || '');
+      }
+    } catch (err) {
+      setActionNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to fetch administrator datasets.',
+      });
+    } finally {
+      setLoadingData(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      if (!user) {
+        setVerifiedAdmin(null);
+        setAuthChecking(false);
+        return;
+      }
+      try {
+        const profile = await verifyAdminSessionOnServer(user);
+        setVerifiedAdmin(profile);
+        setAuthError(null);
+        await loadAllAdminData(user, profile);
+      } catch (err) {
+        await signOutAdmin().catch(() => undefined);
+        setVerifiedAdmin(null);
+        setAuthError(
+          err instanceof Error
+            ? err.message
+            : 'Administrator session could not be verified on server.'
+        );
+      } finally {
+        setAuthChecking(false);
+      }
+    });
+    return () => unsub();
+  }, [loadAllAdminData]);
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    setAuthSuccess(null);
+    if (!email.trim() || (!resetMode && !password)) {
+      setAuthError('Please enter your administrator email and password.');
+      return;
+    }
+    setAuthBusy(true);
+    try {
+      if (resetMode) {
+        await sendAdminPasswordReset(email);
+        setAuthSuccess(
+          'If an administrator account matches that email, Firebase has sent a password reset link.'
+        );
+        setResetMode(false);
+      } else {
+        const user = await signInAdminWithEmail(email, password);
+        const profile = await verifyAdminSessionOnServer(user);
+        setVerifiedAdmin(profile);
+        setPassword('');
+        await loadAllAdminData(user, profile);
+      }
+    } catch (err) {
+      await signOutAdmin().catch(() => undefined);
+      setVerifiedAdmin(null);
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : 'Sign-in failed. Confirm Email/Password credentials and active /admins/{uid} role.'
+      );
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOutAdmin();
+    setVerifiedAdmin(null);
+    setFirebaseUser(null);
+  };
+
+  // --- Computed Analytics Metrics ---
+  const analytics = useMemo(() => {
+    // Use farmerRecords if available (all roles except data_analyst), otherwise researchInsights as base series
+    const sourceRecords =
+      verifiedAdmin?.role === 'data_analyst' ? researchInsights : farmerRecords;
+
+    const now = Date.now();
+    const oneDayMs = 24 * 60 * 60 * 1000;
+    const sevenDaysMs = 7 * oneDayMs;
+    const thirtyDaysMs = 30 * oneDayMs;
+
+    let dailyCount = 0;
+    let weeklyCount = 0;
+    let monthlyCount = 0;
+
+    // 14-day timeline
+    const dayBuckets: Array<{ key: string; dateLabel: string; count: number }> = [];
+    for (let i = 13; i >= 0; i--) {
+      const d = new Date(now - i * oneDayMs);
+      const key = d.toISOString().slice(0, 10);
+      const label = d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+      dayBuckets.push({ key, dateLabel: label, count: 0 });
+    }
+
+    const stateCounts = new Map<string, number>();
+    const districtCounts = new Map<string, number>();
+    const cropCounts = new Map<string, number>();
+    const issueCounts = new Map<string, number>();
+    const solutionCounts = new Map<string, number>();
+    const confidenceCounts = new Map<string, number>();
+
+    let soilConsultations = 0;
+    let waterConsultations = 0;
+    let cropConsultations = 0;
+    let consentedCount = 0;
+    let withdrawnCount = 0;
+    let privateOnlyCount = 0;
+
+    let feedbackProvided = 0;
+    let positiveOutcomes = 0;
+
+    for (const rec of sourceRecords) {
+      const created = toDateSafe(rec.createdAt);
+      if (created) {
+        const age = now - created.getTime();
+        if (age <= oneDayMs) dailyCount += 1;
+        if (age <= sevenDaysMs) weeklyCount += 1;
+        if (age <= thirtyDaysMs) monthlyCount += 1;
+        const iso = created.toISOString().slice(0, 10);
+        const bucket = dayBuckets.find((b) => b.key === iso);
+        if (bucket) bucket.count += 1;
+      }
+
+      const st = String(rec.state || 'Unknown');
+      const dist = `${rec.district || 'Unknown'} (${st})`;
+      const crop = String(rec.crop || 'Unspecified');
+      stateCounts.set(st, (stateCounts.get(st) || 0) + 1);
+      districtCounts.set(dist, (districtCounts.get(dist) || 0) + 1);
+      cropCounts.set(crop, (cropCounts.get(crop) || 0) + 1);
+
+      const conf = String(rec.confidenceLevel || 'moderate');
+      confidenceCounts.set(conf, (confidenceCounts.get(conf) || 0) + 1);
+    }
+
+    // Farmer-layer specific stats
+    for (const f of farmerRecords) {
+      if (f.consultationType === 'soil_report') soilConsultations += 1;
+      else if (f.consultationType === 'water_report') waterConsultations += 1;
+      else cropConsultations += 1;
+
+      if (f.consentWithdrawn) withdrawnCount += 1;
+      else if (f.consentResearchSharing) consentedCount += 1;
+      else privateOnlyCount += 1;
+
+      if (f.feedbackStatus && f.feedbackStatus !== 'none') {
+        feedbackProvided += 1;
+        if (f.feedbackStatus === 'implemented' || f.feedbackStatus === 'resolved') {
+          positiveOutcomes += 1;
+        }
+      }
+
+      const sol = f.recommendedOption || 'solution_a';
+      solutionCounts.set(sol, (solutionCounts.get(sol) || 0) + 1);
+    }
+
+    // Research-layer issue & soil/water stats (always available to all roles)
+    for (const r of researchInsights) {
+      if (r.primaryIssue) {
+        issueCounts.set(r.primaryIssue, (issueCounts.get(r.primaryIssue) || 0) + 1);
+      }
+      if (verifiedAdmin?.role === 'data_analyst') {
+        if (r.category === 'soil_health') soilConsultations += 1;
+        else if (r.category === 'water_quality') waterConsultations += 1;
+        else cropConsultations += 1;
+
+        const sol = r.recommendedSolution || 'solution_a';
+        solutionCounts.set(sol, (solutionCounts.get(sol) || 0) + 1);
+
+        if (r.outcomeStatus && r.outcomeStatus !== 'pending') {
+          feedbackProvided += 1;
+          if (r.outcomeStatus === 'implemented' || r.outcomeStatus === 'resolved') {
+            positiveOutcomes += 1;
+          }
+        }
+      }
+    }
+
+    const toTopBars = (m: Map<string, number>, max = 7) =>
+      Array.from(m.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, max)
+        .map(([label, value]) => ({ label, value }));
+
+    const totalDocsCount =
+      farmerRecords.length +
+      researchInsights.length +
+      knowledgeEntries.length +
+      rdRequests.length +
+      adminUsers.length +
+      auditLogs.length +
+      (systemSettings ? 1 : 0);
+
+    const storageFootprintBytes =
+      estimateCollectionBytes(farmerRecords) +
+      estimateCollectionBytes(researchInsights) +
+      estimateCollectionBytes(knowledgeEntries) +
+      estimateCollectionBytes(rdRequests) +
+      estimateCollectionBytes(adminUsers) +
+      estimateCollectionBytes(auditLogs);
+
+    const feedbackSuccessRate =
+      feedbackProvided > 0 ? Math.round((positiveOutcomes / feedbackProvided) * 100) : 0;
+
+    return {
+      totalConsultations: sourceRecords.length,
+      dailyCount,
+      weeklyCount,
+      monthlyCount,
+      dayBuckets,
+      stateBars: toTopBars(stateCounts, 8),
+      districtBars: toTopBars(districtCounts, 8),
+      cropBars: toTopBars(cropCounts, 8),
+      issueBars: toTopBars(issueCounts, 8),
+      solutionBars: Array.from(solutionCounts.entries()).map(([k, v]) => ({
+        label:
+          k === 'solution_a'
+            ? 'Solution A (Low-Cost Immediate)'
+            : k === 'solution_b'
+            ? 'Solution B (Scientific / Lab-Guided)'
+            : 'KVK Expert Escalation',
+        value: v,
+      })),
+      confidenceBars: Array.from(confidenceCounts.entries()).map(([k, v]) => ({
+        label: k.replace(/_/g, ' ').toUpperCase(),
+        value: v,
+      })),
+      soilConsultations,
+      waterConsultations,
+      cropConsultations,
+      consentedCount,
+      withdrawnCount,
+      privateOnlyCount,
+      feedbackProvided,
+      positiveOutcomes,
+      feedbackSuccessRate,
+      totalDocsCount,
+      storageFootprintBytes,
+    };
+  }, [
+    verifiedAdmin?.role,
+    farmerRecords,
+    researchInsights,
+    knowledgeEntries,
+    rdRequests,
+    adminUsers,
+    auditLogs,
+    systemSettings,
+  ]);
+
+  // --- Filtered Datasets ---
+  const filteredConsultations = useMemo(() => {
+    const q = consultSearch.trim().toLowerCase();
+    return farmerRecords.filter((r) => {
+      if (consultStateFilter && r.state !== consultStateFilter) return false;
+      if (consultTypeFilter && r.consultationType !== consultTypeFilter) return false;
+      if (consultConsentFilter === 'consented' && (!r.consentResearchSharing || r.consentWithdrawn)) return false;
+      if (consultConsentFilter === 'withdrawn' && !r.consentWithdrawn) return false;
+      if (consultConsentFilter === 'private' && (r.consentResearchSharing || r.consentWithdrawn)) return false;
+      if (q) {
+        const hay = `${r.receiptCode} ${r.crop || ''} ${r.district} ${r.state} ${r.problemDescription || ''} ${r.diagnosisSummary || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [farmerRecords, consultSearch, consultStateFilter, consultTypeFilter, consultConsentFilter]);
+
+  const filteredResearchInsights = useMemo(() => {
+    return researchInsights.filter((r) => {
+      if (resStateFilter && r.state !== resStateFilter) return false;
+      if (resDistrictFilter && !r.district.toLowerCase().includes(resDistrictFilter.toLowerCase())) return false;
+      if (resCropFilter && !r.crop.toLowerCase().includes(resCropFilter.toLowerCase())) return false;
+      if (resCategoryFilter && r.category !== resCategoryFilter) return false;
+      return true;
+    });
+  }, [researchInsights, resStateFilter, resDistrictFilter, resCropFilter, resCategoryFilter]);
+
+  const filteredKnowledge = useMemo(() => {
+    if (kbStatusFilter === 'all') return knowledgeEntries;
+    return knowledgeEntries.filter((k) => k.status === kbStatusFilter);
+  }, [knowledgeEntries, kbStatusFilter]);
+
+  const filteredAuditLogs = useMemo(() => {
+    const q = auditSearch.trim().toLowerCase();
+    if (!q) return auditLogs;
+    return auditLogs.filter((l) =>
+      `${l.action} ${l.actorEmail} ${l.actorRole || ''} ${l.targetId} ${l.details || ''}`
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [auditLogs, auditSearch]);
+
+  // --- Action Handlers ---
+  const handleServerCsvExport = async () => {
+    if (!firebaseUser) return;
+    setExportingCsv(true);
+    setActionNotice(null);
+    try {
+      const res = await exportResearchCsvOnServer(firebaseUser, {
+        state: resStateFilter || undefined,
+        district: resDistrictFilter || undefined,
+        crop: resCropFilter || undefined,
+        category: resCategoryFilter || undefined,
+      });
+      const blob = new Blob([res.csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `farmsetu-anonymised-research-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setActionNotice({
+        type: 'ok',
+        text: `Exported ${res.recordCount} anonymised research records (audit log recorded on server).`,
+      });
+      if (verifiedAdmin) await loadAllAdminData(firebaseUser, verifiedAdmin);
+    } catch (err) {
+      setActionNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Server CSV export failed.',
+      });
+    } finally {
+      setExportingCsv(false);
+    }
+  };
+
+  const handleDeleteInsight = async (insightId: string) => {
+    if (!firebaseUser || !verifiedAdmin) return;
+    try {
+      await removeResearchInsightByAdmin(insightId, verifiedAdmin.email, verifiedAdmin.role);
+      setActionNotice({ type: 'ok', text: `Insight ${insightId} deleted and audit logged.` });
+      await loadAllAdminData(firebaseUser, verifiedAdmin);
+    } catch (err) {
+      setActionNotice({ type: 'err', text: err instanceof Error ? err.message : 'Delete failed.' });
+    }
+  };
+
+  const handleSaveKnowledge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseUser || !verifiedAdmin) return;
+    setKbSaving(true);
+    setActionNotice(null);
+    try {
+      const enforcedStatus =
+        verifiedAdmin.role === 'support_admin' ? 'under_review' : kbStatus;
+      await upsertKnowledgeEntry({
+        entryId: kbEditingId,
+        title: kbTitle,
+        sourceType: kbSourceType,
+        crop: kbCrop,
+        region: kbRegion,
+        summary: kbSummary,
+        treatmentGuidance: kbGuidance,
+        referenceUrl: kbRefUrl,
+        status: enforcedStatus,
+        aiGenerated: kbAiGenerated,
+        actorEmail: verifiedAdmin.email,
+        actorRole: verifiedAdmin.role,
+      });
+      setKbEditingId(undefined);
+      setKbTitle('');
+      setKbCrop('');
+      setKbRegion('Pan-India');
+      setKbSummary('');
+      setKbGuidance('');
+      setKbRefUrl('');
+      setKbStatus('under_review');
+      setKbAiGenerated(false);
+      setActionNotice({ type: 'ok', text: 'Knowledge base publication saved and audit logged.' });
+      await loadAllAdminData(firebaseUser, verifiedAdmin);
+    } catch (err) {
+      setActionNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to save knowledge entry.',
+      });
+    } finally {
+      setKbSaving(false);
+    }
+  };
+
+  const handleGenerateAiDraft = async () => {
+    if (!firebaseUser || !aiDraftTopic.trim() || !kbCrop.trim()) {
+      setActionNotice({
+        type: 'err',
+        text: 'Enter both a Target Crop and a Topic/Disease to generate an AI knowledge draft.',
+      });
+      return;
+    }
+    setAiDraftBusy(true);
+    setActionNotice(null);
+    try {
+      const draft = await generateKnowledgeDraftOnServer(firebaseUser, {
+        topic: aiDraftTopic.trim(),
+        crop: kbCrop.trim(),
+        region: kbRegion.trim() || 'Pan-India',
+      });
+      setKbTitle(draft.title);
+      setKbSummary(draft.summary);
+      setKbGuidance(draft.treatmentGuidance);
+      setKbSourceType('AI Draft');
+      setKbStatus('under_review');
+      setKbAiGenerated(true);
+      setActionNotice({
+        type: 'ok',
+        text: `AI draft generated (${draft.referenceHint}). Review carefully before marking Verified.`,
+      });
+    } catch (err) {
+      setActionNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'AI draft generation failed.',
+      });
+    } finally {
+      setAiDraftBusy(false);
+    }
+  };
+
+  const handleQuickKnowledgeStatus = async (
+    entry: KnowledgeEntryDoc,
+    nextStatus: 'verified' | 'under_review' | 'outdated'
+  ) => {
+    if (!firebaseUser || !verifiedAdmin) return;
+    try {
+      await upsertKnowledgeEntry({
+        entryId: entry.entryId,
+        title: entry.title,
+        sourceType: entry.sourceType,
+        crop: entry.crop,
+        region: entry.region,
+        summary: entry.summary,
+        treatmentGuidance: entry.treatmentGuidance,
+        referenceUrl: entry.referenceUrl,
+        status: nextStatus,
+        aiGenerated: entry.aiGenerated,
+        actorEmail: verifiedAdmin.email,
+        actorRole: verifiedAdmin.role,
+      });
+      setActionNotice({ type: 'ok', text: `Knowledge entry marked ${nextStatus}.` });
+      await loadAllAdminData(firebaseUser, verifiedAdmin);
+    } catch (err) {
+      setActionNotice({ type: 'err', text: err instanceof Error ? err.message : 'Update failed.' });
+    }
+  };
+
+  const handleDeleteKnowledge = async (entryId: string) => {
+    if (!firebaseUser || !verifiedAdmin) return;
+    try {
+      await removeKnowledgeEntry(entryId, verifiedAdmin.email, verifiedAdmin.role);
+      setActionNotice({ type: 'ok', text: 'Knowledge entry deleted.' });
+      await loadAllAdminData(firebaseUser, verifiedAdmin);
+    } catch (err) {
+      setActionNotice({ type: 'err', text: err instanceof Error ? err.message : 'Delete failed.' });
+    }
+  };
+
+  const handleRdDecision = async (
+    requestId: string,
+    decision: 'under_review' | 'approved' | 'rejected'
+  ) => {
+    if (!firebaseUser || !verifiedAdmin) return;
+    try {
+      await reviewRdAccessRequest({
+        requestId,
+        decision,
+        actorEmail: verifiedAdmin.email,
+        actorRole: verifiedAdmin.role,
+      });
+      setActionNotice({ type: 'ok', text: `R&D request updated to ${decision}.` });
+      await loadAllAdminData(firebaseUser, verifiedAdmin);
+    } catch (err) {
+      setActionNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to update R&D partner request.',
+      });
+    }
+  };
+
+  const handleCreateAdminUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseUser || !verifiedAdmin) return;
+    if (!newAdminUid.trim() || !newAdminEmail.trim()) {
+      setActionNotice({ type: 'err', text: 'Firebase Auth UID and Email are required.' });
+      return;
+    }
+    setSavingAdminUser(true);
+    setActionNotice(null);
+    try {
+      await saveAdminUserBySuperAdmin({
+        uid: newAdminUid.trim(),
+        email: newAdminEmail.trim(),
+        displayName: newAdminName.trim() || newAdminEmail.trim().split('@')[0],
+        role: newAdminRole,
+        active: true,
+        isNew: true,
+        actorEmail: verifiedAdmin.email,
+      });
+      setNewAdminUid('');
+      setNewAdminEmail('');
+      setNewAdminName('');
+      setActionNotice({ type: 'ok', text: 'Administrator role assigned and audit logged.' });
+      await loadAllAdminData(firebaseUser, verifiedAdmin);
+    } catch (err) {
+      setActionNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to register administrator.',
+      });
+    } finally {
+      setSavingAdminUser(false);
+    }
+  };
+
+  const handleUpdateExistingAdmin = async (
+    target: AdminUserDoc,
+    updates: { role?: AdminRole; active?: boolean }
+  ) => {
+    if (!firebaseUser || !verifiedAdmin) return;
+    try {
+      await saveAdminUserBySuperAdmin({
+        uid: target.uid,
+        email: target.email,
+        displayName: target.displayName || target.email.split('@')[0],
+        role: updates.role ?? target.role,
+        active: updates.active ?? target.active,
+        isNew: false,
+        actorEmail: verifiedAdmin.email,
+      });
+      setActionNotice({
+        type: 'ok',
+        text: `Updated ${target.email} (${updates.role ?? target.role}, active=${String(
+          updates.active ?? target.active
+        )}).`,
+      });
+      await loadAllAdminData(firebaseUser, verifiedAdmin);
+    } catch (err) {
+      setActionNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to update administrator.',
+      });
+    }
+  };
+
+  const handleSaveSystemSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseUser || !verifiedAdmin) return;
+    setSavingSettings(true);
+    setActionNotice(null);
+    try {
+      await saveSystemSettingsBySuperAdmin({
+        rateLimitPerMinute: Number(rateLimitVal),
+        maxUploadMb: Number(maxUploadMbVal),
+        allowDemoFallback: allowDemoVal,
+        retentionDays: Number(retentionDaysVal),
+        maintenanceBanner: maintenanceBannerVal,
+        actorEmail: verifiedAdmin.email,
+      });
+      setActionNotice({ type: 'ok', text: 'System settings updated and audit logged.' });
+      await loadAllAdminData(firebaseUser, verifiedAdmin);
+    } catch (err) {
+      setActionNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to save system settings.',
+      });
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  // --- Loading Splash ---
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-[#FAF9F5] flex items-center justify-center p-6">
+        <div className="bg-white border border-[#DCE2D7] rounded-2xl p-6 max-w-sm w-full text-center space-y-3">
+          <ShieldCheck className="w-8 h-8 text-[#166534] mx-auto animate-pulse" />
+          <p className="text-sm font-semibold text-[#18291E]">Verifying FarmSetu Admin Session</p>
+          <p className="text-xs text-[#4E5D52]">Checking Firebase Authentication &amp; server RBAC registry...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // --- Separate Admin Login Screen (Email + Password only, NO self-registration) ---
+  if (!verifiedAdmin || !firebaseUser) {
+    return (
+      <div className="min-h-screen bg-[#F3F5EE] text-[#18291E] flex flex-col justify-center py-10 px-4 sm:px-6">
+        <div className="max-w-md w-full mx-auto space-y-5">
+          <div className="flex items-center justify-between">
+            <a
+              href="/"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#3B4C40] hover:text-[#166534]"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Return to Farmer Portal
+            </a>
+            <span className="text-xs font-mono-tabular text-[#4E5D52]">/admin</span>
+          </div>
+
+          <div className="bg-white border border-[#DCE2D7] rounded-2xl p-6 sm:p-8 shadow-sm space-y-6">
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#166534]">
+                <Lock className="w-4 h-4" />
+                <span>Restricted Governance Portal</span>
+              </div>
+              <h1 className="text-2xl font-bold text-[#18291E]">FarmSetu Admin Sign-In</h1>
+              <p className="text-xs text-[#4E5D52] leading-relaxed">
+                Authorised administrators only. Public self-registration is disabled—accounts must be provisioned by the platform owner in Firebase Auth and <code>/admins/{'{uid}'}</code>.
+              </p>
+            </div>
+
+            {authError && (
+              <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] p-3 text-xs text-[#991B1B] flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{authError}</span>
+              </div>
+            )}
+
+            {authSuccess && (
+              <div className="rounded-xl bg-[#F0FDF4] border border-[#BBF7D0] p-3 text-xs text-[#166534] flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{authSuccess}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleLoginSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-[#3B4C40] mb-1">
+                  Administrator Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  autoComplete="username"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="admin@organisation.org"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-sm focus:outline-2 focus:outline-[#166534]"
+                />
+              </div>
+
+              {!resetMode && (
+                <div>
+                  <label className="block text-xs font-semibold text-[#3B4C40] mb-1">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter administrator password"
+                      className="w-full min-h-[44px] pl-3.5 pr-11 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-sm focus:outline-2 focus:outline-[#166534]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((p) => !p)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-[#4E5D52] hover:text-[#18291E] cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={authBusy}
+                className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-[#166534] text-white text-sm font-semibold hover:bg-[#14532D] disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                {authBusy
+                  ? 'Verifying...'
+                  : resetMode
+                  ? 'Send Password Reset Email'
+                  : 'Sign In to Admin Portal'}
+              </button>
+            </form>
+
+            <div className="flex items-center justify-between text-xs pt-2 border-t border-[#ECEFE8]">
+              <button
+                type="button"
+                onClick={() => {
+                  setResetMode((m) => !m);
+                  setAuthError(null);
+                  setAuthSuccess(null);
+                }}
+                className="text-[#166534] font-medium hover:underline cursor-pointer inline-flex items-center gap-1"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                {resetMode ? 'Back to Password Sign-In' : 'Forgot / Reset Password'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowSetupGuide((s) => !s)}
+                className="text-[#4E5D52] hover:text-[#18291E] hover:underline cursor-pointer"
+              >
+                {showSetupGuide ? 'Hide Owner Setup' : 'First-Time Owner Setup'}
+              </button>
+            </div>
+
+            {showSetupGuide && (
+              <div className="rounded-xl bg-[#FAF9F5] border border-[#DCE2D7] p-4 space-y-2 text-xs text-[#3B4C40]">
+                <p className="font-semibold text-[#18291E]">Owner First-Admin Provisioning Steps:</p>
+                <ol className="list-decimal pl-4 space-y-1 leading-relaxed">
+                  <li>
+                    In <strong>Firebase Console &gt; Authentication &gt; Sign-in method</strong>, enable <strong>Email/Password</strong>.
+                  </li>
+                  <li>
+                    Under <strong>Authentication &gt; Users</strong>, click <strong>Add user</strong>, enter the owner email/password, and copy the generated <strong>User UID</strong>.
+                  </li>
+                  <li>
+                    In <strong>Firestore Database</strong> (<code>ai-studio-57df8f57-cbf3-41de-bb03-4ce769634d22</code>), create document <code>admins/&lt;UID&gt;</code> with fields:
+                    <code className="block mt-1 p-2 rounded bg-white border border-[#DCE2D7] text-[11px]">
+                      uid, email, displayName, role: &quot;super_admin&quot;, active: true, createdAt, updatedAt
+                    </code>
+                  </li>
+                  <li>Return here and sign in with that email and password.</li>
+                </ol>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // --- Authenticated Admin Workspace ---
+  const role = verifiedAdmin.role;
+  const isSuperAdmin = role === 'super_admin';
+  const canVerifyKnowledge = role === 'super_admin' || role === 'research_admin';
+  const canEditKnowledge = role === 'super_admin' || role === 'research_admin' || role === 'support_admin';
+  const canExportCsv = role === 'super_admin' || role === 'research_admin' || role === 'data_analyst';
+  const canViewConsultations = role !== 'data_analyst';
+
+  const navItems: Array<{ id: AdminTab; label: string; icon: React.ReactNode }> = [
+    { id: 'overview', label: 'Overview Dashboard', icon: <BarChart3 className="w-4 h-4" /> },
+    { id: 'consultations', label: 'Farmer Consultations', icon: <Activity className="w-4 h-4" /> },
+    { id: 'research', label: 'Research Data', icon: <Database className="w-4 h-4" /> },
+    { id: 'knowledge', label: 'Knowledge Base', icon: <BookOpen className="w-4 h-4" /> },
+    { id: 'ai', label: 'AI Performance', icon: <Cpu className="w-4 h-4" /> },
+    { id: 'partners', label: 'Partner Management', icon: <Building2 className="w-4 h-4" /> },
+    { id: 'admins', label: 'Administrators', icon: <Users className="w-4 h-4" /> },
+    { id: 'settings', label: 'System Settings', icon: <Settings className="w-4 h-4" /> },
+    { id: 'audit', label: 'Audit Logs', icon: <ScrollText className="w-4 h-4" /> },
+  ];
+
+  return (
+    <div className="min-h-screen bg-[#F3F5EE] text-[#18291E] flex">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col bg-white border-r border-[#DCE2D7] shrink-0 sticky top-0 h-screen">
+        <div className="p-5 border-b border-[#ECEFE8] space-y-1">
+          <div className="flex items-center gap-2 text-[#166534] font-bold text-lg">
+            <ShieldCheck className="w-5 h-5" />
+            <span>FarmSetu Admin</span>
+          </div>
+          <p className="text-xs text-[#4E5D52] truncate">{verifiedAdmin.email}</p>
+          <p className="text-[11px] font-semibold text-[#166534]">{ROLE_LABELS[role]}</p>
+        </div>
+
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveTab(item.id)}
+              className={`w-full min-h-[42px] px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2.5 transition-colors cursor-pointer ${
+                activeTab === item.id
+                  ? 'bg-[#166534] text-white'
+                  : 'text-[#3B4C40] hover:bg-[#F2F4EF]'
+              }`}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </nav>
+
+        <div className="p-3 border-t border-[#ECEFE8] space-y-2">
+          <a
+            href="/"
+            className="w-full min-h-[38px] px-3 rounded-xl border border-[#DCE2D7] text-xs font-medium text-[#3B4C40] hover:bg-[#F2F4EF] flex items-center justify-center gap-1.5"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Farmer Site
+          </a>
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="w-full min-h-[38px] px-3 rounded-xl bg-[#FAF9F5] border border-[#DCE2D7] text-xs font-semibold text-[#991B1B] hover:bg-[#FEF2F2] flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Sign Out
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Bar */}
+        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#DCE2D7] px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open admin menu"
+              className="lg:hidden p-2 rounded-lg border border-[#DCE2D7] text-[#18291E] cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-bold text-[#18291E] truncate">
+                {navItems.find((i) => i.id === activeTab)?.label}
+              </h1>
+              <p className="text-[11px] text-[#4E5D52] truncate lg:hidden">
+                {verifiedAdmin.email} · {ROLE_LABELS[role]}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => loadAllAdminData(firebaseUser, verifiedAdmin)}
+              disabled={loadingData}
+              className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DCE2D7] bg-[#FAF9F5] text-xs font-medium text-[#18291E] hover:bg-[#ECEFE8] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="lg:hidden min-h-[38px] px-3 py-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-xs font-semibold text-[#991B1B] cursor-pointer"
+            >
+              Sign Out
+            </button>
+          </div>
+        </header>
+
+        {/* Mobile Drawer */}
+        {mobileMenuOpen && (
+          <div className="fixed inset-0 z-50 lg:hidden flex">
+            <div className="fixed inset-0 bg-black/40" onClick={() => setMobileMenuOpen(false)} />
+            <div className="relative w-72 max-w-[85vw] bg-white h-full p-4 flex flex-col justify-between z-10 shadow-xl">
+              <div className="space-y-4 overflow-y-auto">
+                <div className="flex items-center justify-between pb-3 border-b border-[#ECEFE8]">
+                  <span className="font-bold text-[#166534]">FarmSetu Admin</span>
+                  <button
+                    type="button"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="p-1.5 rounded-lg border border-[#DCE2D7]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <nav className="space-y-1">
+                  {navItems.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`w-full min-h-[42px] px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-2.5 ${
+                        activeTab === item.id
+                          ? 'bg-[#166534] text-white'
+                          : 'text-[#3B4C40] hover:bg-[#F2F4EF]'
+                      }`}
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
+                </nav>
+              </div>
+              <a
+                href="/"
+                className="min-h-[40px] px-3 rounded-xl border border-[#DCE2D7] text-xs font-medium text-center flex items-center justify-center gap-1.5"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Return to Farmer Site
+              </a>
+            </div>
+          </div>
+        )}
+
+        {/* Notice Banner */}
+        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto space-y-6">
+          {actionNotice && (
+            <div
+              className={`rounded-xl p-3.5 border text-xs sm:text-sm flex items-center justify-between gap-3 ${
+                actionNotice.type === 'ok'
+                  ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#166534]'
+                  : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+              }`}
+            >
+              <span>{actionNotice.text}</span>
+              <button
+                type="button"
+                onClick={() => setActionNotice(null)}
+                className="text-xs font-semibold underline shrink-0 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {/* 1. OVERVIEW DASHBOARD */}
+          {activeTab === 'overview' && (
+            <div className="space-y-6">
+              {/* Top KPI Grid */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-4 space-y-1">
+                  <p className="text-xs text-[#4E5D52]">Total Consultations</p>
+                  <p className="text-2xl font-bold font-mono-tabular text-[#18291E]">
+                    {analytics.totalConsultations}
+                  </p>
+                  <p className="text-[11px] text-[#166534] font-mono-tabular">
+                    24h: {analytics.dailyCount} · 7d: {analytics.weeklyCount} · 30d: {analytics.monthlyCount}
+                  </p>
+                </div>
+
+                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-4 space-y-1">
+                  <p className="text-xs text-[#4E5D52]">Soil &amp; Water Reports</p>
+                  <p className="text-2xl font-bold font-mono-tabular text-[#18291E]">
+                    {analytics.soilConsultations + analytics.waterConsultations}
+                  </p>
+                  <p className="text-[11px] text-[#4E5D52] font-mono-tabular">
+                    Soil: {analytics.soilConsultations} · Water: {analytics.waterConsultations} · Crop: {analytics.cropConsultations}
+                  </p>
+                </div>
+
+                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-4 space-y-1">
+                  <p className="text-xs text-[#4E5D52]">Farmer Outcome Rate</p>
+                  <p className="text-2xl font-bold font-mono-tabular text-[#166534]">
+                    {analytics.feedbackSuccessRate}%
+                  </p>
+                  <p className="text-[11px] text-[#4E5D52] font-mono-tabular">
+                    {analytics.positiveOutcomes}/{analytics.feedbackProvided} resolved/implemented
+                  </p>
+                </div>
+
+                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-4 space-y-1">
+                  <p className="text-xs text-[#4E5D52]">AI API Usage &amp; Est. Cost</p>
+                  <p className="text-2xl font-bold font-mono-tabular text-[#18291E]">
+                    ₹{telemetry?.usage.estimatedCostInr?.toFixed(2) ?? '0.00'}
+                  </p>
+                  <p className="text-[11px] text-[#4E5D52] font-mono-tabular">
+                    Live calls: {telemetry?.usage.totalAiRequests ?? 0} · Demo: {telemetry?.usage.demoFallbackCalls ?? 0}
+                  </p>
+                </div>
+              </div>
+
+              {/* Charts Row 1 */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div className="lg:col-span-7">
+                  <DailyTrendChart data={analytics.dayBuckets} title="Daily Consultation Volume" />
+                </div>
+                <div className="lg:col-span-5">
+                  <ProportionDonut
+                    title="Research Consent Breakdown"
+                    segments={[
+                      {
+                        label: 'Consented (Layer B)',
+                        value:
+                          verifiedAdmin.role === 'data_analyst'
+                            ? researchInsights.length
+                            : analytics.consentedCount,
+                        color: '#166534',
+                      },
+                      {
+                        label: 'Private Only',
+                        value: analytics.privateOnlyCount,
+                        color: '#9CA3AF',
+                      },
+                      {
+                        label: 'Withdrawn / Erased',
+                        value: analytics.withdrawnCount,
+                        color: '#DC2626',
+                      },
+                    ]}
+                  />
+                </div>
+              </div>
+
+              {/* Charts Row 2 */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                <HorizontalMetricBars
+                  title="State-Wise Activity"
+                  items={analytics.stateBars}
+                  barColor="#166534"
+                />
+                <HorizontalMetricBars
+                  title="District-Wise Hotspots"
+                  items={analytics.districtBars}
+                  barColor="#15803D"
+                />
+                <HorizontalMetricBars
+                  title="Crop-Wise Problems"
+                  items={analytics.cropBars}
+                  barColor="#B45309"
+                />
+              </div>
+
+              {/* Charts Row 3 */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                <HorizontalMetricBars
+                  title="Most Reported Diseases & Issues"
+                  items={analytics.issueBars}
+                  barColor="#991B1B"
+                />
+                <HorizontalMetricBars
+                  title="Recommended Solutions Mix"
+                  items={analytics.solutionBars}
+                  barColor="#0F766E"
+                />
+                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-5 space-y-3">
+                  <h3 className="text-sm font-semibold text-[#18291E]">
+                    Database Storage &amp; Governance Footprint
+                  </h3>
+                  <div className="space-y-2 text-xs">
+                    <div className="flex justify-between py-1 border-b border-[#ECEFE8]">
+                      <span className="text-[#4E5D52]">Total Loaded Documents</span>
+                      <span className="font-mono-tabular font-semibold">{analytics.totalDocsCount}</span>
+                    </div>
+                    <div className="flex justify-between py-1 border-b border-[#ECEFE8]">
+                      <span className="text-[#4E5D52]">Estimated Active Payload</span>
+                      <span className="font-mono-tabular font-semibold">
+                        {formatBytes(analytics.storageFootprintBytes)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between py-1 border-b border-[#ECEFE8]">
+                      <span className="text-[#4E5D52]">Verified Knowledge Entries</span>
+                      <span className="font-mono-tabular font-semibold">
+                        {knowledgeEntries.filter((k) => k.status === 'verified').length} / {knowledgeEntries.length}
+                      </span>
+                    </div>
+                    <div className="flex justify-between py-1">
+                      <span className="text-[#4E5D52]">Pending R&amp;D Partner Requests</span>
+                      <span className="font-mono-tabular font-semibold">
+                        {rdRequests.filter((r) => r.status === 'pending' || r.status === 'under_review').length}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 2. FARMER CONSULTATION ANALYTICS (LAYER A) */}
+          {activeTab === 'consultations' && (
+            <div className="space-y-5">
+              {!canViewConsultations ? (
+                <div className="bg-white border border-[#FCD34D] rounded-2xl p-6 space-y-2">
+                  <h2 className="text-base font-bold text-[#92400E]">
+                    Layer A Privacy Separation Enforced
+                  </h2>
+                  <p className="text-sm text-[#4E5D52]">
+                    Your role (<strong>Data Analyst</strong>) is strictly scoped to Layer B anonymised research datasets. Direct access to farmer private records (Layer A) is blocked at both Firestore Rules and UI layers.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="bg-white border border-[#DCE2D7] rounded-2xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-[#4E5D52] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={consultSearch}
+                        onChange={(e) => setConsultSearch(e.target.value)}
+                        placeholder="Search code, crop, district..."
+                        className="w-full min-h-[40px] pl-9 pr-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-xs"
+                      />
+                    </div>
+                    <select
+                      value={consultStateFilter}
+                      onChange={(e) => setConsultStateFilter(e.target.value)}
+                      className="min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-xs"
+                    >
+                      <option value="">All States &amp; UTs</option>
+                      {INDIA_STATES_AND_UTS.map((s) => (
+                        <option key={s.name} value={s.name}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={consultTypeFilter}
+                      onChange={(e) => setConsultTypeFilter(e.target.value)}
+                      className="min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-xs"
+                    >
+                      <option value="">All Consultation Types</option>
+                      <option value="crop_diagnosis">Crop Diagnosis</option>
+                      <option value="soil_report">Soil Report</option>
+                      <option value="water_report">Water Report</option>
+                      <option value="combined">Combined</option>
+                    </select>
+                    <select
+                      value={consultConsentFilter}
+                      onChange={(e) =>
+                        setConsultConsentFilter(
+                          e.target.value as 'all' | 'consented' | 'withdrawn' | 'private'
+                        )
+                      }
+                      className="min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-xs"
+                    >
+                      <option value="all">All Consent States</option>
+                      <option value="consented">Research Consented</option>
+                      <option value="private">Private Only</option>
+                      <option value="withdrawn">Consent Withdrawn</option>
+                    </select>
+                  </div>
+
+                  <div className="bg-white border border-[#DCE2D7] rounded-2xl overflow-hidden">
+                    <div className="px-5 py-3.5 border-b border-[#ECEFE8] flex items-center justify-between">
+                      <h2 className="text-sm font-semibold text-[#18291E]">
+                        Private Farmer Consultation Ledger ({filteredConsultations.length})
+                      </h2>
+                      <span className="text-xs text-[#4E5D52]">Never exported in R&amp;D datasets</span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-[#FAF9F5] border-b border-[#ECEFE8] text-[#4E5D52]">
+                            <th className="py-2.5 px-4 font-semibold">Receipt</th>
+                            <th className="py-2.5 px-4 font-semibold">Location</th>
+                            <th className="py-2.5 px-4 font-semibold">Type &amp; Crop</th>
+                            <th className="py-2.5 px-4 font-semibold">Diagnosis &amp; Confidence</th>
+                            <th className="py-2.5 px-4 font-semibold">Consent &amp; Outcome</th>
+                            <th className="py-2.5 px-4 font-semibold">Recorded</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#ECEFE8]">
+                          {filteredConsultations.length === 0 ? (
+                            <tr>
+                              <td colSpan={6} className="py-8 text-center text-[#4E5D52]">
+                                No matching consultations found.
+                              </td>
+                            </tr>
+                          ) : (
+                            filteredConsultations.map((rec) => (
+                              <tr key={rec.recordId} className="hover:bg-[#FAF9F5]">
+                                <td className="py-3 px-4 font-mono-tabular font-semibold text-[#18291E] whitespace-nowrap">
+                                  {rec.receiptCode}
+                                  {rec.farmerName ? (
+                                    <span className="block text-[11px] font-normal text-[#4E5D52]">
+                                      {rec.farmerName}
+                                    </span>
+                                  ) : null}
+                                </td>
+                                <td className="py-3 px-4 text-[#3B4C40]">
+                                  <span className="font-medium text-[#18291E]">{rec.district}</span>, {rec.state}
+                                  {(rec.taluka || rec.village) && (
+                                    <span className="block text-[11px] text-[#4E5D52]">
+                                      {[rec.village, rec.taluka].filter(Boolean).join(', ')}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-3 px-4">
+                                  <span className="font-medium text-[#18291E]">{rec.crop || '--'}</span>
+                                  <span className="block text-[11px] text-[#4E5D52]">{rec.consultationType}</span>
+                                </td>
+                                <td className="py-3 px-4 max-w-xs">
+                                  <p className="text-[#18291E] line-clamp-2">{rec.diagnosisSummary || '--'}</p>
+                                  <span className="text-[11px] text-[#4E5D52]">
+                                    Confidence: {rec.confidenceLevel || '--'} · Lang: {rec.language.toUpperCase()}
+                                  </span>
+                                </td>
+                                <td className="py-3 px-4 whitespace-nowrap">
+                                  <span
+                                    className={`font-semibold ${
+                                      rec.consentWithdrawn
+                                        ? 'text-[#B91C1C]'
+                                        : rec.consentResearchSharing
+                                        ? 'text-[#166534]'
+                                        : 'text-[#4E5D52]'
+                                    }`}
+                                  >
+                                    {rec.consentWithdrawn
+                                      ? 'Withdrawn'
+                                      : rec.consentResearchSharing
+                                      ? 'Consented'
+                                      : 'Private Only'}
+                                  </span>
+                                  <span className="block text-[11px] text-[#4E5D52]">
+                                    Feedback: {rec.feedbackStatus}
+                                  </span>
+                                </td>
+                                <td className="py-3 px-4 font-mono-tabular text-[#4E5D52] whitespace-nowrap">
+                                  {formatDateTime(rec.createdAt)}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* 3. RESEARCH DATA MANAGEMENT (LAYER B) */}
+          {activeTab === 'research' && (
+            <div className="space-y-5">
+              <div className="bg-white border border-[#DCE2D7] rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <h2 className="text-base font-bold text-[#18291E]">
+                    Consent-Verified Anonymised Research Dataset (Layer B)
+                  </h2>
+                  <p className="text-xs text-[#4E5D52]">
+                    Strictly separated from farmer PII (<code>isAnonymised == true && containsPii == false</code>). Exports are server-verified and logged in <code>audit_logs</code>.
+                  </p>
+                </div>
+                {canExportCsv && (
+                  <button
+                    type="button"
+                    disabled={exportingCsv}
+                    onClick={handleServerCsvExport}
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-[#166534] text-white text-xs font-semibold hover:bg-[#14532D] disabled:opacity-60 inline-flex items-center gap-2 shrink-0 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>{exportingCsv ? 'Exporting CSV...' : 'Export Approved CSV (Server Verified)'}</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="bg-white border border-[#DCE2D7] rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <select
+                  value={resStateFilter}
+                  onChange={(e) => setResStateFilter(e.target.value)}
+                  className="min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-xs"
+                >
+                  <option value="">All States &amp; UTs</option>
+                  {INDIA_STATES_AND_UTS.map((s) => (
+                    <option key={s.name} value={s.name}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={resDistrictFilter}
+                  onChange={(e) => setResDistrictFilter(e.target.value)}
+                  placeholder="Filter by district..."
+                  className="min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-xs"
+                />
+                <input
+                  type="text"
+                  value={resCropFilter}
+                  onChange={(e) => setResCropFilter(e.target.value)}
+                  placeholder="Filter by crop..."
+                  className="min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-xs"
+                />
+                <select
+                  value={resCategoryFilter}
+                  onChange={(e) => setResCategoryFilter(e.target.value)}
+                  className="min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-xs"
+                >
+                  <option value="">All Problem Categories</option>
+                  <option value="crop_disease">Crop Disease</option>
+                  <option value="nutrient_deficiency">Nutrient Deficiency</option>
+                  <option value="pest">Pest</option>
+                  <option value="soil_health">Soil Health</option>
+                  <option value="water_quality">Water Quality</option>
+                  <option value="climate_stress">Climate Stress</option>
+                </select>
+              </div>
+
+              <div className="bg-white border border-[#DCE2D7] rounded-2xl overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-[#ECEFE8] flex items-center justify-between">
+                  <span className="text-sm font-semibold text-[#18291E] flex items-center gap-2">
+                    <FileSpreadsheet className="w-4 h-4 text-[#166534]" />
+                    Filtered Anonymised Records ({filteredResearchInsights.length})
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-[#FAF9F5] border-b border-[#ECEFE8] text-[#4E5D52]">
+                        <th className="py-2.5 px-4 font-semibold">State / District</th>
+                        <th className="py-2.5 px-4 font-semibold">Crop &amp; Category</th>
+                        <th className="py-2.5 px-4 font-semibold">Primary Issue</th>
+                        <th className="py-2.5 px-4 font-semibold">Solution &amp; Outcome</th>
+                        <th className="py-2.5 px-4 font-semibold">Date</th>
+                        {canVerifyKnowledge && <th className="py-2.5 px-4 font-semibold">Curate</th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#ECEFE8]">
+                      {filteredResearchInsights.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-8 text-center text-[#4E5D52]">
+                            No anonymised records match the current filters.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredResearchInsights.map((ins) => (
+                          <tr key={ins.insightId} className="hover:bg-[#FAF9F5]">
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <span className="font-medium text-[#18291E]">{ins.district}</span>
+                              <span className="block text-[11px] text-[#4E5D52]">{ins.state}</span>
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <span className="font-medium text-[#18291E]">{ins.crop}</span>
+                              <span className="block text-[11px] text-[#4E5D52]">{ins.category}</span>
+                            </td>
+                            <td className="py-3 px-4 max-w-xs text-[#3B4C40]">{ins.primaryIssue}</td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <span className="text-[#18291E]">{ins.recommendedSolution}</span>
+                              <span className="block text-[11px] text-[#166534]">
+                                Outcome: {ins.outcomeStatus} · Conf: {ins.confidenceLevel}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 font-mono-tabular text-[#4E5D52] whitespace-nowrap">
+                              {formatDateTime(ins.createdAt)}
+                            </td>
+                            {canVerifyKnowledge && (
+                              <td className="py-3 px-4">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteInsight(ins.insightId)}
+                                  title="Delete insight during dataset curation"
+                                  className="p-1.5 rounded-lg text-[#991B1B] hover:bg-[#FEF2F2] cursor-pointer"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </td>
+                            )}
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 4. AGRICULTURAL KNOWLEDGE MANAGEMENT */}
+          {activeTab === 'knowledge' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {canEditKnowledge && (
+                <div className="lg:col-span-5 bg-white border border-[#DCE2D7] rounded-2xl p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-bold text-[#18291E]">
+                      {kbEditingId ? 'Edit Knowledge Publication' : 'Add ICAR / KVK Research Entry'}
+                    </h2>
+                    {kbEditingId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setKbEditingId(undefined);
+                          setKbTitle('');
+                          setKbSummary('');
+                          setKbGuidance('');
+                        }}
+                        className="text-xs text-[#166534] underline cursor-pointer"
+                      >
+                        New Entry
+                      </button>
+                    )}
+                  </div>
+
+                  {/* AI Draft Helper (Research / Super Admin) */}
+                  {canVerifyKnowledge && (
+                    <div className="rounded-xl bg-[#F4F6F1] border border-[#DCE2D7] p-3.5 space-y-2.5">
+                      <p className="text-xs font-semibold text-[#166534] flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5" />
+                        AI-Assisted Research Draft (Requires Human Verification)
+                      </p>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={aiDraftTopic}
+                          onChange={(e) => setAiDraftTopic(e.target.value)}
+                          placeholder="e.g. Pink Bollworm ETL management"
+                          className="flex-1 min-h-[38px] px-3 rounded-lg border border-[#CED6C8] bg-white text-xs"
+                        />
+                        <button
+                          type="button"
+                          disabled={aiDraftBusy}
+                          onClick={handleGenerateAiDraft}
+                          className="min-h-[38px] px-3 rounded-lg bg-[#166534] text-white text-xs font-semibold hover:bg-[#14532D] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                        >
+                          {aiDraftBusy ? 'Drafting...' : 'Draft with AI'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <form onSubmit={handleSaveKnowledge} className="space-y-3 text-xs">
+                    <div>
+                      <label className="block font-semibold text-[#3B4C40] mb-1">Publication / Advisory Title *</label>
+                      <input
+                        type="text"
+                        required
+                        value={kbTitle}
+                        onChange={(e) => setKbTitle(e.target.value)}
+                        placeholder="e.g. ICAR-CICR Integrated Pink Bollworm Protocol"
+                        className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5]"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold text-[#3B4C40] mb-1">Source Type *</label>
+                        <select
+                          value={kbSourceType}
+                          onChange={(e) =>
+                            setKbSourceType(
+                              e.target.value as
+                                | 'ICAR'
+                                | 'KVK'
+                                | 'Agricultural University'
+                                | 'CIBRC'
+                                | 'AI Draft'
+                            )
+                          }
+                          className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5]"
+                        >
+                          <option value="ICAR">ICAR</option>
+                          <option value="KVK">KVK</option>
+                          <option value="Agricultural University">Agricultural University</option>
+                          <option value="CIBRC">CIBRC</option>
+                          <option value="AI Draft">AI Draft</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-[#3B4C40] mb-1">Target Crop *</label>
+                        <input
+                          type="text"
+                          required
+                          value={kbCrop}
+                          onChange={(e) => setKbCrop(e.target.value)}
+                          placeholder="e.g. Cotton"
+                          className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold text-[#3B4C40] mb-1">Applicable Region *</label>
+                        <input
+                          type="text"
+                          required
+                          value={kbRegion}
+                          onChange={(e) => setKbRegion(e.target.value)}
+                          placeholder="e.g. Vidarbha / Pan-India"
+                          className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-[#3B4C40] mb-1">Verification Status</label>
+                        <select
+                          value={canVerifyKnowledge ? kbStatus : 'under_review'}
+                          disabled={!canVerifyKnowledge}
+                          onChange={(e) =>
+                            setKbStatus(e.target.value as 'verified' | 'under_review' | 'outdated')
+                          }
+                          className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5]"
+                        >
+                          <option value="under_review">Under Review</option>
+                          {canVerifyKnowledge && <option value="verified">Verified (Live AI Grounding)</option>}
+                          {canVerifyKnowledge && <option value="outdated">Outdated</option>}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-[#3B4C40] mb-1">Official Reference URL (Optional)</label>
+                      <input
+                        type="url"
+                        value={kbRefUrl}
+                        onChange={(e) => setKbRefUrl(e.target.value)}
+                        placeholder="https://icar.org.in/..."
+                        className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-[#3B4C40] mb-1">Scientific Summary *</label>
+                      <textarea
+                        rows={2}
+                        required
+                        value={kbSummary}
+                        onChange={(e) => setKbSummary(e.target.value)}
+                        placeholder="Key symptoms, soil/climate threshold, or advisory scope..."
+                        className="w-full p-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-[#3B4C40] mb-1">
+                        Approved Treatment &amp; Extension Guidance *
+                      </label>
+                      <textarea
+                        rows={3}
+                        required
+                        value={kbGuidance}
+                        onChange={(e) => setKbGuidance(e.target.value)}
+                        placeholder="Actionable low-cost and scientific steps approved for AI grounding..."
+                        className="w-full p-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5]"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={kbSaving}
+                      className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-[#166534] text-white font-semibold hover:bg-[#14532D] disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>{kbSaving ? 'Saving...' : kbEditingId ? 'Update Publication' : 'Save Publication'}</span>
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              <div className={`${canEditKnowledge ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-4`}>
+                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-[#18291E]">
+                      Agricultural Knowledge Repository ({filteredKnowledge.length})
+                    </h2>
+                    <p className="text-xs text-[#4E5D52]">
+                      Entries marked <strong>Verified</strong> are prioritised by FarmSetu AI during live farmer consultations.
+                    </p>
+                  </div>
+                  <select
+                    value={kbStatusFilter}
+                    onChange={(e) =>
+                      setKbStatusFilter(e.target.value as 'all' | 'verified' | 'under_review' | 'outdated')
+                    }
+                    className="min-h-[38px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-xs"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="verified">Verified</option>
+                    <option value="under_review">Under Review</option>
+                    <option value="outdated">Outdated</option>
+                  </select>
+                </div>
+
+                {filteredKnowledge.length === 0 ? (
+                  <div className="bg-white border border-[#DCE2D7] rounded-2xl p-8 text-center text-xs text-[#4E5D52]">
+                    No knowledge entries yet. Add validated ICAR/KVK publications or generate an AI draft to review.
+                  </div>
+                ) : (
+                  filteredKnowledge.map((entry) => (
+                    <article
+                      key={entry.entryId}
+                      className="bg-white border border-[#DCE2D7] rounded-2xl p-5 space-y-3"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <p className="text-[11px] font-semibold text-[#166534]">
+                            {entry.sourceType} · {entry.crop} · {entry.region}
+                            {entry.aiGenerated ? ' · AI Drafted' : ''}
+                          </p>
+                          <h3 className="text-sm font-bold text-[#18291E]">{entry.title}</h3>
+                        </div>
+                        <span
+                          className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg ${
+                            entry.status === 'verified'
+                              ? 'bg-[#DCFCE7] text-[#166534]'
+                              : entry.status === 'outdated'
+                              ? 'bg-[#FEE2E2] text-[#991B1B]'
+                              : 'bg-[#FEF3C7] text-[#92400E]'
+                          }`}
+                        >
+                          {entry.status.replace('_', ' ').toUpperCase()}
+                        </span>
+                      </div>
+
+                      <p className="text-xs text-[#3B4C40] leading-relaxed">{entry.summary}</p>
+                      <p className="text-xs text-[#18291E] bg-[#FAF9F5] border border-[#ECEFE8] rounded-xl p-3 leading-relaxed">
+                        <strong>Guidance:</strong> {entry.treatmentGuidance}
+                      </p>
+
+                      {entry.referenceUrl && (
+                        <a
+                          href={entry.referenceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-xs text-[#166534] underline inline-block"
+                        >
+                          {entry.referenceUrl}
+                        </a>
+                      )}
+
+                      {canVerifyKnowledge && (
+                        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#ECEFE8]">
+                          {entry.status !== 'verified' && (
+                            <button
+                              type="button"
+                              onClick={() => handleQuickKnowledgeStatus(entry, 'verified')}
+                              className="px-3 py-1.5 rounded-lg bg-[#166534] text-white text-xs font-semibold hover:bg-[#14532D] cursor-pointer"
+                            >
+                              Approve &amp; Mark Verified
+                            </button>
+                          )}
+                          {entry.status !== 'outdated' && (
+                            <button
+                              type="button"
+                              onClick={() => handleQuickKnowledgeStatus(entry, 'outdated')}
+                              className="px-3 py-1.5 rounded-lg border border-[#CED6C8] text-xs font-medium text-[#3B4C40] hover:bg-[#F2F4EF] cursor-pointer"
+                            >
+                              Mark Outdated
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setKbEditingId(entry.entryId);
+                              setKbTitle(entry.title);
+                              setKbSourceType(entry.sourceType);
+                              setKbCrop(entry.crop);
+                              setKbRegion(entry.region);
+                              setKbSummary(entry.summary);
+                              setKbGuidance(entry.treatmentGuidance);
+                              setKbRefUrl(entry.referenceUrl || '');
+                              setKbStatus(entry.status);
+                              setKbAiGenerated(entry.aiGenerated);
+                            }}
+                            className="px-3 py-1.5 rounded-lg border border-[#CED6C8] text-xs font-medium text-[#18291E] hover:bg-[#F2F4EF] cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                          {isSuperAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteKnowledge(entry.entryId)}
+                              className="px-3 py-1.5 rounded-lg text-xs font-medium text-[#991B1B] hover:bg-[#FEF2F2] cursor-pointer ml-auto"
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 5. AI PERFORMANCE & EVALUATION */}
+          {activeTab === 'ai' && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-5 space-y-1">
+                  <p className="text-xs text-[#4E5D52]">Live Multimodal AI Requests</p>
+                  <p className="text-2xl font-bold font-mono-tabular text-[#18291E]">
+                    {telemetry?.usage.totalAiRequests ?? 0}
+                  </p>
+                  <p className="text-xs text-[#4E5D52] font-mono-tabular">
+                    Diagnose: {telemetry?.usage.diagnoseCalls ?? 0} · Reports: {telemetry?.usage.reportCalls ?? 0} · Crops: {telemetry?.usage.cropDiscoveryCalls ?? 0}
+                  </p>
+                </div>
+                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-5 space-y-1">
+                  <p className="text-xs text-[#4E5D52]">Estimated Token Volume</p>
+                  <p className="text-2xl font-bold font-mono-tabular text-[#18291E]">
+                    {((telemetry?.usage.estimatedInputTokens ?? 0) + (telemetry?.usage.estimatedOutputTokens ?? 0)).toLocaleString('en-IN')}
+                  </p>
+                  <p className="text-xs text-[#4E5D52] font-mono-tabular">
+                    Est. API Spend: ₹{telemetry?.usage.estimatedCostInr?.toFixed(2) ?? '0.00'} INR
+                  </p>
+                </div>
+                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-5 space-y-1">
+                  <p className="text-xs text-[#4E5D52]">Farmer Verified Outcome Rate</p>
+                  <p className="text-2xl font-bold font-mono-tabular text-[#166534]">
+                    {analytics.feedbackSuccessRate}%
+                  </p>
+                  <p className="text-xs text-[#4E5D52]">
+                    Based on {analytics.feedbackProvided} post-treatment field follow-ups
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <HorizontalMetricBars
+                  title="AI Diagnostic Confidence Distribution"
+                  items={analytics.confidenceBars}
+                  barColor="#166534"
+                />
+
+                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-5 space-y-3">
+                  <h3 className="text-sm font-semibold text-[#18291E]">Connected AI Provider Registry</h3>
+                  <div className="space-y-2.5">
+                    {(telemetry?.providers || []).map((p) => (
+                      <div
+                        key={p.id}
+                        className="rounded-xl border border-[#ECEFE8] bg-[#FAF9F5] p-3 flex items-start justify-between gap-3 text-xs"
+                      >
+                        <div>
+                          <p className="font-semibold text-[#18291E]">{p.name}</p>
+                          <p className="text-[#4E5D52]">{p.role}</p>
+                          <p className="text-[11px] text-[#4E5D52] mt-1">{p.details}</p>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded font-semibold shrink-0 ${
+                            p.status === 'connected' || p.status === 'active_reference'
+                              ? 'bg-[#DCFCE7] text-[#166534]'
+                              : 'bg-[#FEF3C7] text-[#92400E]'
+                          }`}
+                        >
+                          {p.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {telemetry?.usage.lastError && (
+                <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] p-4 text-xs text-[#991B1B]">
+                  <strong>Last Server AI Warning:</strong> {telemetry.usage.lastError}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 6. R&D PARTNER MANAGEMENT */}
+          {activeTab === 'partners' && (
+            <div className="space-y-4">
+              <div className="bg-white border border-[#DCE2D7] rounded-2xl p-5 space-y-1">
+                <h2 className="text-base font-bold text-[#18291E]">
+                  R&amp;D Partner Dataset Access Governance ({rdRequests.length})
+                </h2>
+                <p className="text-xs text-[#4E5D52]">
+                  Research Administrators can mark requests <strong>Under Review</strong>. Final <strong>Approval</strong> or <strong>Rejection</strong> requires a <strong>Super Admin</strong>.
+                </p>
+              </div>
+
+              {rdRequests.length === 0 ? (
+                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-8 text-center text-xs text-[#4E5D52]">
+                  No research partner applications submitted yet.
+                </div>
+              ) : (
+                rdRequests.map((req) => (
+                  <article
+                    key={req.requestId}
+                    className="bg-white border border-[#DCE2D7] rounded-2xl p-5 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-semibold text-[#166534]">{req.organisationType}</p>
+                        <h3 className="text-base font-bold text-[#18291E]">{req.organisationName}</h3>
+                        <p className="text-xs text-[#4E5D52]">
+                          {req.contactName} ({req.contactEmail}) · Regions: {req.targetRegions}
+                        </p>
+                      </div>
+                      <span
+                        className={`text-xs font-semibold px-2.5 py-1 rounded-lg ${
+                          req.status === 'approved'
+                            ? 'bg-[#DCFCE7] text-[#166534]'
+                            : req.status === 'rejected'
+                            ? 'bg-[#FEE2E2] text-[#991B1B]'
+                            : req.status === 'under_review'
+                            ? 'bg-[#DBEAFE] text-[#1E40AF]'
+                            : 'bg-[#FEF3C7] text-[#92400E]'
+                        }`}
+                      >
+                        {req.status.replace('_', ' ').toUpperCase()}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs bg-[#FAF9F5] border border-[#ECEFE8] rounded-xl p-3.5">
+                      <p>
+                        <strong>Requested Dataset:</strong> {req.requestedDataset || 'Anonymised Layer B Insights'}
+                      </p>
+                      <p>
+                        <strong>Data Protection Agreement:</strong>{' '}
+                        {req.agreedToEthicsCharter ? 'Signed Non-PII Ethics Charter' : 'Missing'}
+                      </p>
+                      <p className="md:col-span-2">
+                        <strong>Research Purpose:</strong> {req.researchPurpose}
+                      </p>
+                      {req.intendedUse && (
+                        <p className="md:col-span-2">
+                          <strong>Intended Use:</strong> {req.intendedUse}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#ECEFE8] text-xs">
+                      <span className="text-[#4E5D52] font-mono-tabular">
+                        Submitted: {formatDateTime(req.createdAt)}
+                        {req.approvedBySuperAdmin ? ` · Super Admin: ${req.approvedBySuperAdmin}` : ''}
+                      </span>
+
+                      <div className="flex flex-wrap gap-2">
+                        {role === 'research_admin' && req.status === 'pending' && (
+                          <button
+                            type="button"
+                            onClick={() => handleRdDecision(req.requestId, 'under_review')}
+                            className="px-3 py-1.5 rounded-lg bg-[#1E40AF] text-white font-semibold cursor-pointer"
+                          >
+                            Mark Under Review
+                          </button>
+                        )}
+                        {isSuperAdmin && (
+                          <>
+                            {req.status === 'pending' && (
+                              <button
+                                type="button"
+                                onClick={() => handleRdDecision(req.requestId, 'under_review')}
+                                className="px-3 py-1.5 rounded-lg border border-[#CED6C8] text-[#18291E] font-medium cursor-pointer"
+                              >
+                                Under Review
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleRdDecision(req.requestId, 'approved')}
+                              className="px-3 py-1.5 rounded-lg bg-[#166534] text-white font-semibold cursor-pointer"
+                            >
+                              Approve Access
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRdDecision(req.requestId, 'rejected')}
+                              className="px-3 py-1.5 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] font-semibold cursor-pointer"
+                            >
+                              Reject
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                ))
+              )}
+            </div>
+          )}
+
+          {/* 7. ADMINISTRATOR MANAGEMENT */}
+          {activeTab === 'admins' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {isSuperAdmin && (
+                <div className="lg:col-span-5 bg-white border border-[#DCE2D7] rounded-2xl p-5 space-y-4">
+                  <div className="space-y-1">
+                    <h2 className="text-sm font-bold text-[#18291E]">Provision New Administrator</h2>
+                    <p className="text-xs text-[#4E5D52] leading-relaxed">
+                      First create the user&apos;s Email/Password account inside <strong>Firebase Console &gt; Authentication &gt; Users</strong>, copy their <strong>UID</strong>, and assign their role below.
+                    </p>
+                  </div>
+
+                  <form onSubmit={handleCreateAdminUser} className="space-y-3 text-xs">
+                    <div>
+                      <label className="block font-semibold text-[#3B4C40] mb-1">Firebase Auth User UID *</label>
+                      <input
+                        type="text"
+                        required
+                        value={newAdminUid}
+                        onChange={(e) => setNewAdminUid(e.target.value)}
+                        placeholder="Paste 28-char Firebase Auth UID"
+                        className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] font-mono-tabular"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-[#3B4C40] mb-1">Official Email *</label>
+                      <input
+                        type="email"
+                        required
+                        value={newAdminEmail}
+                        onChange={(e) => setNewAdminEmail(e.target.value)}
+                        placeholder="researcher@icar.org.in"
+                        className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-[#3B4C40] mb-1">Display Name</label>
+                      <input
+                        type="text"
+                        value={newAdminName}
+                        onChange={(e) => setNewAdminName(e.target.value)}
+                        placeholder="Dr. A. Deshmukh"
+                        className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-[#3B4C40] mb-1">RBAC Role *</label>
+                      <select
+                        value={newAdminRole}
+                        onChange={(e) => setNewAdminRole(e.target.value as AdminRole)}
+                        className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5]"
+                      >
+                        <option value="research_admin">Research Administrator</option>
+                        <option value="data_analyst">Data Analyst (Layer B only)</option>
+                        <option value="support_admin">Support Administrator</option>
+                        <option value="super_admin">Super Admin</option>
+                      </select>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingAdminUser}
+                      className="w-full min-h-[42px] px-4 rounded-xl bg-[#166534] text-white font-semibold hover:bg-[#14532D] disabled:opacity-60 cursor-pointer"
+                    >
+                      {savingAdminUser ? 'Assigning Role...' : 'Assign Administrator Role'}
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              <div className={`${isSuperAdmin ? 'lg:col-span-7' : 'lg:col-span-12'} bg-white border border-[#DCE2D7] rounded-2xl overflow-hidden`}>
+                <div className="px-5 py-3.5 border-b border-[#ECEFE8] flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-[#18291E]">
+                    Authorised Administrators ({adminUsers.length})
+                  </h2>
+                  {!isSuperAdmin && (
+                    <span className="text-xs text-[#4E5D52]">Read-only (Super Admin required to modify)</span>
+                  )}
+                </div>
+                <div className="divide-y divide-[#ECEFE8]">
+                  {adminUsers.map((adm) => {
+                    const isSelf = adm.uid === verifiedAdmin.uid;
+                    return (
+                      <div key={adm.uid} className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                        <div className="space-y-0.5">
+                          <p className="font-semibold text-[#18291E]">
+                            {adm.displayName || adm.email} {isSelf ? '(You)' : ''}
+                          </p>
+                          <p className="text-[#4E5D52]">
+                            {adm.email} · UID: <span className="font-mono-tabular">{adm.uid}</span>
+                          </p>
+                          <p className="text-[11px] text-[#4E5D52]">
+                            Role: <strong>{ROLE_LABELS[adm.role]}</strong> · Status:{' '}
+                            <strong className={adm.active ? 'text-[#166534]' : 'text-[#991B1B]'}>
+                              {adm.active ? 'Active' : 'Deactivated'}
+                            </strong>
+                          </p>
+                        </div>
+
+                        {isSuperAdmin && !isSelf && (
+                          <div className="flex items-center gap-2">
+                            <select
+                              value={adm.role}
+                              onChange={(e) =>
+                                handleUpdateExistingAdmin(adm, { role: e.target.value as AdminRole })
+                              }
+                              className="min-h-[34px] px-2.5 rounded-lg border border-[#CED6C8] bg-[#FAF9F5] text-xs"
+                            >
+                              <option value="super_admin">Super Admin</option>
+                              <option value="research_admin">Research Admin</option>
+                              <option value="data_analyst">Data Analyst</option>
+                              <option value="support_admin">Support Admin</option>
+                            </select>
+
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateExistingAdmin(adm, { active: !adm.active })}
+                              className={`min-h-[34px] px-3 rounded-lg font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                                adm.active
+                                  ? 'border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]'
+                                  : 'bg-[#166534] text-white'
+                              }`}
+                            >
+                              {adm.active ? (
+                                <>
+                                  <UserX className="w-3.5 h-3.5" />
+                                  Deactivate
+                                </>
+                              ) : (
+                                <>
+                                  <UserCheck className="w-3.5 h-3.5" />
+                                  Reactivate
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 8. SYSTEM SETTINGS */}
+          {activeTab === 'settings' && (
+            <div className="bg-white border border-[#DCE2D7] rounded-2xl p-6 max-w-2xl space-y-5">
+              <div className="space-y-1">
+                <h2 className="text-base font-bold text-[#18291E]">Platform Governance &amp; Safety Settings</h2>
+                <p className="text-xs text-[#4E5D52]">
+                  Stored in <code>system_settings/global_config</code>. Only <strong>Super Admins</strong> may update platform thresholds.
+                </p>
+              </div>
+
+              <form onSubmit={handleSaveSystemSettings} className="space-y-4 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-semibold text-[#3B4C40] mb-1">
+                      API Rate Limit (requests / min / IP)
+                    </label>
+                    <input
+                      type="number"
+                      min={5}
+                      max={200}
+                      disabled={!isSuperAdmin}
+                      value={rateLimitVal}
+                      onChange={(e) => setRateLimitVal(Number(e.target.value))}
+                      className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] font-mono-tabular"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-[#3B4C40] mb-1">
+                      Max Upload Cap (MB)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={15}
+                      disabled={!isSuperAdmin}
+                      value={maxUploadMbVal}
+                      onChange={(e) => setMaxUploadMbVal(Number(e.target.value))}
+                      className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] font-mono-tabular"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-[#3B4C40] mb-1">
+                      Layer A Retention Window (Days)
+                    </label>
+                    <input
+                      type="number"
+                      min={30}
+                      max={3650}
+                      disabled={!isSuperAdmin}
+                      value={retentionDaysVal}
+                      onChange={(e) => setRetentionDaysVal(Number(e.target.value))}
+                      className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] font-mono-tabular"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2 pt-5">
+                    <input
+                      id="allow-demo-toggle"
+                      type="checkbox"
+                      disabled={!isSuperAdmin}
+                      checked={allowDemoVal}
+                      onChange={(e) => setAllowDemoVal(e.target.checked)}
+                      className="w-4 h-4 accent-[#166534]"
+                    />
+                    <label htmlFor="allow-demo-toggle" className="font-medium text-[#18291E]">
+                      Allow Labelled Sample Demonstration Mode
+                    </label>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-[#3B4C40] mb-1">
+                    Advisory / Maintenance Notice Banner (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    disabled={!isSuperAdmin}
+                    value={maintenanceBannerVal}
+                    onChange={(e) => setMaintenanceBannerVal(e.target.value)}
+                    placeholder="Leave empty for normal operations"
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5]"
+                  />
+                </div>
+
+                {isSuperAdmin && (
+                  <button
+                    type="submit"
+                    disabled={savingSettings}
+                    className="min-h-[42px] px-5 py-2 rounded-xl bg-[#166534] text-white font-semibold hover:bg-[#14532D] disabled:opacity-60 cursor-pointer"
+                  >
+                    {savingSettings ? 'Saving Settings...' : 'Save Global Configuration'}
+                  </button>
+                )}
+              </form>
+            </div>
+          )}
+
+          {/* 9. AUDIT LOGS */}
+          {activeTab === 'audit' && (
+            <div className="space-y-4">
+              <div className="bg-white border border-[#DCE2D7] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-bold text-[#18291E]">
+                    Immutable Security &amp; Research Audit Trail ({filteredAuditLogs.length})
+                  </h2>
+                  <p className="text-xs text-[#4E5D52]">
+                    Append-only log covering CSV exports, R&amp;D approvals, knowledge verification, admin changes, and consent withdrawals.
+                  </p>
+                </div>
+                <input
+                  type="text"
+                  value={auditSearch}
+                  onChange={(e) => setAuditSearch(e.target.value)}
+                  placeholder="Filter by action or actor..."
+                  className="min-h-[38px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-xs w-full sm:w-64"
+                />
+              </div>
+
+              <div className="bg-white border border-[#DCE2D7] rounded-2xl divide-y divide-[#ECEFE8]">
+                {filteredAuditLogs.length === 0 ? (
+                  <p className="p-8 text-center text-xs text-[#4E5D52]">No audit log entries recorded yet.</p>
+                ) : (
+                  filteredAuditLogs.map((log) => (
+                    <div key={log.logId} className="p-4 flex flex-wrap items-start justify-between gap-3 text-xs">
+                      <div className="space-y-0.5">
+                        <p className="font-semibold text-[#18291E]">
+                          {log.action} · <span className="text-[#166534]">{log.actorEmail}</span>
+                          {log.actorRole ? ` (${log.actorRole})` : ''}
+                        </p>
+                        <p className="text-[#3B4C40]">{log.details || log.targetId}</p>
+                        <p className="text-[11px] font-mono-tabular text-[#4E5D52]">Target: {log.targetId}</p>
+                      </div>
+                      <span className="font-mono-tabular text-[#4E5D52] whitespace-nowrap">
+                        {formatDateTime(log.createdAt)}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+};

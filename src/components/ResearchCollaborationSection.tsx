@@ -22,6 +22,8 @@ export const ResearchCollaborationSection: React.FC<ResearchCollaborationSection
   const [contactName, setContactName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [targetRegions, setTargetRegions] = useState('');
+  const [requestedDataset, setRequestedDataset] = useState('Anonymised District Crop Disease & Outcome Dataset');
+  const [intendedUse, setIntendedUse] = useState('');
   const [researchPurpose, setResearchPurpose] = useState('');
   const [ethicsAgreed, setEthicsAgreed] = useState(false);
 
@@ -57,7 +59,7 @@ export const ResearchCollaborationSection: React.FC<ResearchCollaborationSection
     e.preventDefault();
     setFormError(null);
     if (!ethicsAgreed) {
-      setFormError('Please confirm agreement to FarmSetu’s Non-Commercial Data Privacy & Ethics Charter.');
+      setFormError('Please confirm agreement to FarmSetu’s Data Protection & Ethics Agreement.');
       return;
     }
     setSubmitting(true);
@@ -68,6 +70,8 @@ export const ResearchCollaborationSection: React.FC<ResearchCollaborationSection
         contactName,
         contactEmail,
         researchPurpose,
+        requestedDataset,
+        intendedUse,
         targetRegions,
       });
       setSubmittedId(id);
@@ -75,6 +79,7 @@ export const ResearchCollaborationSection: React.FC<ResearchCollaborationSection
       setContactName('');
       setContactEmail('');
       setTargetRegions('');
+      setIntendedUse('');
       setResearchPurpose('');
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Unable to submit R&D partnership request.');
@@ -87,14 +92,13 @@ export const ResearchCollaborationSection: React.FC<ResearchCollaborationSection
     <section id="research" className="py-12 sm:py-16 border-t border-[#E3E6DE] bg-[#F4F6F1]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-10">
         <div className="max-w-3xl space-y-2">
-          <p className="text-xs font-semibold text-[#166534]">06. Public Agricultural R&D Collaboration</p>
+          <p className="text-xs font-semibold text-[#166534]">06. Public Agricultural R&amp;D Collaboration</p>
           <h2 className="text-2xl sm:text-3xl font-bold text-[#18291E] text-balance">
             {t.researchSectionTitle}
           </h2>
           <p className="text-base text-[#4E5D52] leading-relaxed">{t.researchSectionSub}</p>
         </div>
 
-        {/* Anonymised Research Aggregates */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white border border-[#DCE2D7] rounded-2xl p-5">
             <p className="text-xs text-[#4E5D52]">Consented Anonymised Records</p>
@@ -129,12 +133,11 @@ export const ResearchCollaborationSection: React.FC<ResearchCollaborationSection
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left: District Patterns + Modular AI Engine Transparency */}
           <div className="lg:col-span-6 space-y-6">
             <div className="bg-white border border-[#DCE2D7] rounded-2xl p-5 sm:p-6 space-y-4">
               <h3 className="text-base font-bold text-[#18291E] flex items-center gap-2">
                 <Database className="w-4 h-4 text-[#166534]" />
-                District-Wise & Issue Patterns (Layer B)
+                District-Wise &amp; Issue Patterns (Layer B)
               </h3>
 
               {insights.length === 0 ? (
@@ -142,40 +145,37 @@ export const ResearchCollaborationSection: React.FC<ResearchCollaborationSection
                   No consented anonymised research entries exist in the database yet. When farmers opt in during crop or soil consultations, district-level statistics populate here automatically.
                 </p>
               ) : (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-                    <div>
-                      <p className="text-xs font-semibold text-[#3B4C40] mb-2">Active Districts</p>
-                      <ul className="space-y-1.5">
-                        {aggregates.topDistricts.map(([dist, count]) => (
-                          <li key={dist} className="flex justify-between text-xs border-b border-[#F2F4EF] pb-1">
-                            <span className="text-[#18291E]">{dist}</span>
-                            <span className="font-mono-tabular font-semibold text-[#166534]">{count}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                    <div>
-                      <p className="text-xs font-semibold text-[#3B4C40] mb-2">Problem Breakdown</p>
-                      <ul className="space-y-1.5">
-                        {aggregates.topCategories.map(([cat, count]) => (
-                          <li key={cat} className="flex justify-between text-xs border-b border-[#F2F4EF] pb-1">
-                            <span className="text-[#18291E] capitalize">{cat.replace('_', ' ')}</span>
-                            <span className="font-mono-tabular font-semibold text-[#166534]">{count}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <p className="text-xs font-semibold text-[#3B4C40] mb-2">Active Districts</p>
+                    <ul className="space-y-1.5">
+                      {aggregates.topDistricts.map(([dist, count]) => (
+                        <li key={dist} className="flex justify-between text-xs border-b border-[#F2F4EF] pb-1">
+                          <span className="text-[#18291E]">{dist}</span>
+                          <span className="font-mono-tabular font-semibold text-[#166534]">{count}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold text-[#3B4C40] mb-2">Problem Breakdown</p>
+                    <ul className="space-y-1.5">
+                      {aggregates.topCategories.map(([cat, count]) => (
+                        <li key={cat} className="flex justify-between text-xs border-b border-[#F2F4EF] pb-1">
+                          <span className="text-[#18291E] capitalize">{cat.replace('_', ' ')}</span>
+                          <span className="font-mono-tabular font-semibold text-[#166534]">{count}</span>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 </div>
               )}
             </div>
 
-            {/* Honest Modular AI Provider Transparency */}
             <div className="bg-white border border-[#DCE2D7] rounded-2xl p-5 sm:p-6 space-y-4">
               <h3 className="text-base font-bold text-[#18291E] flex items-center gap-2">
                 <Cpu className="w-4 h-4 text-[#166534]" />
-                Modular AI & Knowledge Provider Status
+                Modular AI &amp; Knowledge Provider Status
               </h3>
               <p className="text-xs text-[#4E5D52]">
                 FarmSetu transparently reports which AI models and agricultural standards are active versus reserved for future integration.
@@ -206,7 +206,6 @@ export const ResearchCollaborationSection: React.FC<ResearchCollaborationSection
             </div>
           </div>
 
-          {/* Right: Institutional R&D Dataset Access Request Form */}
           <form
             onSubmit={handleRdSubmit}
             className="lg:col-span-6 bg-white border border-[#DCE2D7] rounded-2xl p-5 sm:p-6 space-y-4"
@@ -214,10 +213,10 @@ export const ResearchCollaborationSection: React.FC<ResearchCollaborationSection
             <div className="space-y-1">
               <h3 className="text-base font-bold text-[#18291E] flex items-center gap-2">
                 <Building2 className="w-4 h-4 text-[#166534]" />
-                Partner With FarmSetu (ICAR / SAU / KVK / Research)
+                Apply for R&amp;D Dataset Partnership (ICAR / SAU / KVK)
               </h3>
               <p className="text-xs text-[#4E5D52]">
-                Authorised institutions can request approved access to anonymised regional datasets. All requests require administrator review and data-sharing agreements.
+                Approved access requires Super Admin review and signed adherence to our farmer data-protection charter.
               </p>
             </div>
 
@@ -251,7 +250,7 @@ export const ResearchCollaborationSection: React.FC<ResearchCollaborationSection
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#3B4C40] mb-1">Contact Scientist / Lead *</label>
+                <label className="block text-xs font-semibold text-[#3B4C40] mb-1">Official Contact Name *</label>
                 <input
                   type="text"
                   required
@@ -275,22 +274,54 @@ export const ResearchCollaborationSection: React.FC<ResearchCollaborationSection
               </div>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-[#3B4C40] mb-1">Requested Dataset *</label>
+                <select
+                  value={requestedDataset}
+                  onChange={(e) => setRequestedDataset(e.target.value)}
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-sm"
+                >
+                  <option value="Anonymised District Crop Disease & Outcome Dataset">
+                    Crop Disease &amp; Outcome Dataset
+                  </option>
+                  <option value="Anonymised Soil Health Parameter Trends">Soil Health Trends</option>
+                  <option value="Anonymised Irrigation Water Salinity Trends">Irrigation Water Trends</option>
+                  <option value="Combined All-India Anonymised Research Snapshot">
+                    Combined All-India Snapshot
+                  </option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#3B4C40] mb-1">Target States / Districts *</label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={targetRegions}
+                  onChange={(e) => setTargetRegions(e.target.value)}
+                  placeholder="e.g. Maharashtra & Madhya Pradesh"
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-sm"
+                />
+              </div>
+            </div>
+
             <div>
-              <label className="block text-xs font-semibold text-[#3B4C40] mb-1">Target States / Districts *</label>
+              <label className="block text-xs font-semibold text-[#3B4C40] mb-1">Intended Use &amp; Safeguards *</label>
               <input
                 type="text"
                 required
-                minLength={2}
-                value={targetRegions}
-                onChange={(e) => setTargetRegions(e.target.value)}
-                placeholder="e.g. Vidarbha & Marathwada Cotton Belt"
+                minLength={5}
+                value={intendedUse}
+                onChange={(e) => setIntendedUse(e.target.value)}
+                placeholder="e.g. Non-commercial regional advisory validation & pest early-warning"
                 className="w-full min-h-[42px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-sm"
               />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-[#3B4C40] mb-1">
-                Research Purpose & Public Farmer Benefit *
+                Research Purpose &amp; Farmer Benefit *
               </label>
               <textarea
                 rows={3}
@@ -298,7 +329,7 @@ export const ResearchCollaborationSection: React.FC<ResearchCollaborationSection
                 minLength={10}
                 value={researchPurpose}
                 onChange={(e) => setResearchPurpose(e.target.value)}
-                placeholder="Describe how anonymised crop/soil patterns will validate regional advisories or disease forecasting..."
+                placeholder="Describe how anonymised crop/soil patterns will improve farmer advisories..."
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-sm"
               />
             </div>
@@ -312,7 +343,7 @@ export const ResearchCollaborationSection: React.FC<ResearchCollaborationSection
                 className="mt-0.5 w-4 h-4 accent-[#166534] cursor-pointer"
               />
               <label htmlFor="rd-ethics" className="cursor-pointer leading-relaxed">
-                We agree to use only anonymised datasets solely for agricultural R&amp;D, never attempt farmer re-identification, and respect consent withdrawal logs.
+                Data Protection Agreement: We agree to use anonymised datasets solely for public agricultural R&amp;D and never attempt farmer re-identification.
               </label>
             </div>
 
@@ -322,7 +353,7 @@ export const ResearchCollaborationSection: React.FC<ResearchCollaborationSection
               <div className="rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] p-3 text-xs text-[#065F46] flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
                 <span>
-                  Request submitted for Administrator review (ID:{' '}
+                  Application submitted for Super Admin review (ID:{' '}
                   <strong className="font-mono-tabular">{submittedId}</strong>).
                 </span>
               </div>
@@ -334,7 +365,7 @@ export const ResearchCollaborationSection: React.FC<ResearchCollaborationSection
               className="min-h-[44px] w-full px-5 py-2.5 rounded-xl bg-[#166534] text-white text-sm font-semibold hover:bg-[#14532D] disabled:opacity-60 transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
               {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>Submit R&amp;D Dataset Access Request</span>
+              <span>Submit R&amp;D Partnership Application</span>
             </button>
           </form>
         </div>

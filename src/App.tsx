@@ -1,7 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowRight, Globe2, ShieldCheck } from 'lucide-react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import { ArrowRight, Globe2 } from 'lucide-react';
 import { AboutAndPrivacySection } from './components/AboutAndPrivacySection';
-import { AdminDashboardPanel } from './components/AdminDashboardPanel';
 import { DiscoverNextCropSection } from './components/DiscoverNextCropSection';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FarmerDiagnosisSection } from './components/FarmerDiagnosisSection';
@@ -19,16 +18,25 @@ import type {
   SupportedLanguage,
 } from './types/farmsetu';
 
+const AdminPortal = React.lazy(() =>
+  import('./components/admin/AdminPortal').then((m) => ({ default: m.AdminPortal }))
+);
+
 const RECEIPTS_STORAGE_KEY = 'farmsetu_saved_receipts_v1';
 
+function isAdminPath(): boolean {
+  if (typeof window === 'undefined') return false;
+  const p = window.location.pathname.toLowerCase();
+  return p === '/admin' || p.startsWith('/admin/');
+}
+
 export default function App() {
+  const [adminRoute, setAdminRoute] = useState<boolean>(isAdminPath);
   const [language, setLanguage] = useState<SupportedLanguage>('en');
   const [activeSection, setActiveSection] = useState('welcome');
   const [insights, setInsights] = useState<ResearchInsightDoc[]>([]);
   const [providers, setProviders] = useState<AIProviderInfo[]>([]);
-  const [usageMetrics, setUsageMetrics] = useState<Record<string, unknown> | null>(null);
   const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
-  const [adminOpen, setAdminOpen] = useState(false);
 
   const [savedReceipts, setSavedReceipts] = useState<SavedConsultationReceipt[]>(() => {
     try {
@@ -51,6 +59,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const onPopState = () => setAdminRoute(isAdminPath());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (adminRoute) return;
     testConnection();
     loadInsights();
 
@@ -59,12 +74,27 @@ export default function App() {
       .then((data) => {
         setGeminiConfigured(Boolean(data?.geminiConfigured));
         if (Array.isArray(data?.providers)) setProviders(data.providers);
-        if (data?.usage) setUsageMetrics(data.usage);
       })
       .catch(() => {
         setGeminiConfigured(false);
       });
-  }, [loadInsights]);
+  }, [adminRoute, loadInsights]);
+
+  if (adminRoute) {
+    return (
+      <ErrorBoundary>
+        <Suspense
+          fallback={
+            <div className="min-h-screen bg-[#FAF9F5] flex items-center justify-center text-sm text-[#3B4C40]">
+              Loading FarmSetu Admin Portal...
+            </div>
+          }
+        >
+          <AdminPortal />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
 
   const handleNavigate = (sectionId: string) => {
     setActiveSection(sectionId);
@@ -107,10 +137,10 @@ export default function App() {
         <TopNav language={language} activeSection={activeSection} onNavigate={handleNavigate} />
 
         <main className="flex-1">
-          {/* 1. Welcome to FarmSetu (Hero + Language Toolbar + 4-Column Capability Strip) */}
+          {/* 1. Welcome to FarmSetu (Hero + Prominent Language Toolbar + 4-Column Capability Strip) */}
           <section id="welcome" className="py-8 sm:py-12 lg:py-14">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
-              {/* Language & Non-Profit Toolbar */}
+              {/* Language & All-India Free Notice Toolbar */}
               <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#E3E6DE]">
                 <p className="text-xs sm:text-sm font-medium text-[#3B4C40]">{t.noLoginNotice}</p>
 
@@ -184,7 +214,7 @@ export default function App() {
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent flex items-end p-5 sm:p-6">
                       <p className="text-xs sm:text-sm text-white/95 leading-snug max-w-md">
-                        Built for Indian smallholders: photo crop diagnostics, ICAR soil/water interpretation, and transparent agricultural R&amp;D.
+                        {t.allIndiaBadge}
                       </p>
                     </div>
                   </div>
@@ -251,15 +281,15 @@ export default function App() {
             language={language}
             savedReceipts={savedReceipts}
             onReceiptWithdrawn={handleReceiptWithdrawn}
-            onOpenAdmin={() => setAdminOpen(true)}
           />
         </main>
 
+        {/* Public Footer (Zero administrative links or info exposed to ordinary visitors) */}
         <footer className="border-t border-[#DCE2D7] bg-white py-8">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[#4E5D52]">
             <div className="space-y-1">
-              <p className="font-semibold text-[#18291E]">FarmSetu · Smart Farming. Stronger Farmers.</p>
-              <p>Free non-profit agricultural intelligence &amp; public R&amp;D platform for India.</p>
+              <p className="font-semibold text-[#18291E]">FarmSetu · {t.tagline}</p>
+              <p>{t.footerSubtext}</p>
             </div>
             <div className="flex flex-wrap items-center gap-4">
               <button
@@ -267,34 +297,32 @@ export default function App() {
                 onClick={() => handleNavigate('diagnose')}
                 className="hover:text-[#166534] cursor-pointer"
               >
-                Diagnose Crop
+                {t.navDiagnose}
               </button>
               <button
                 type="button"
                 onClick={() => handleNavigate('reports')}
                 className="hover:text-[#166534] cursor-pointer"
               >
-                Soil &amp; Water
+                {t.navReports}
               </button>
               <button
                 type="button"
-                onClick={() => setAdminOpen(true)}
-                className="inline-flex items-center gap-1 hover:text-[#166534] cursor-pointer"
+                onClick={() => handleNavigate('discover')}
+                className="hover:text-[#166534] cursor-pointer"
               >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                Admin Console
+                {t.navCrops}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate('research')}
+                className="hover:text-[#166534] cursor-pointer"
+              >
+                {t.navResearch}
               </button>
             </div>
           </div>
         </footer>
-
-        <AdminDashboardPanel
-          isOpen={adminOpen}
-          onClose={() => setAdminOpen(false)}
-          providers={providers}
-          usageMetrics={usageMetrics}
-          onInsightsChanged={loadInsights}
-        />
       </div>
     </ErrorBoundary>
   );

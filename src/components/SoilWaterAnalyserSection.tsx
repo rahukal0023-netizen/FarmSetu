@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { AlertCircle, Droplets, FileText, Layers, Loader2, ShieldCheck, Upload } from 'lucide-react';
+import { INDIA_STATES_AND_UTS } from '../data/indiaLocations';
 import { TRANSLATIONS } from '../i18n/translations';
 import { saveConsultationDualLayer } from '../lib/firebase';
 import type {
@@ -52,8 +53,8 @@ export const SoilWaterAnalyserSection: React.FC<SoilWaterAnalyserSectionProps> =
 }) => {
   const t = TRANSLATIONS[language];
   const [reportType, setReportType] = useState<'soil' | 'water'>('soil');
-  const [district, setDistrict] = useState('Nagpur');
   const [stateName, setStateName] = useState('Maharashtra');
+  const [district, setDistrict] = useState('Nagpur');
   const [file, setFile] = useState<UploadedFilePayload | undefined>();
   const [manualParams, setManualParams] = useState<Record<string, string>>({});
   const [consentResearch, setConsentResearch] = useState(false);
@@ -63,6 +64,7 @@ export const SoilWaterAnalyserSection: React.FC<SoilWaterAnalyserSectionProps> =
   const [result, setResult] = useState<ReportAnalysisResult | null>(null);
 
   const activeFields = reportType === 'soil' ? SOIL_PARAM_FIELDS : WATER_PARAM_FIELDS;
+  const activeStateObj = INDIA_STATES_AND_UTS.find((s) => s.name === stateName) || INDIA_STATES_AND_UTS[0];
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     setErrorMsg(null);
@@ -157,7 +159,6 @@ export const SoilWaterAnalyserSection: React.FC<SoilWaterAnalyserSectionProps> =
             <p className="text-base text-[#4E5D52] leading-relaxed">{t.reportsSectionSub}</p>
           </div>
 
-          {/* Interactive Report Type Segmented Tabs */}
           <div className="inline-flex p-1 rounded-xl bg-[#E3E7DD] shrink-0 self-start">
             <button
               type="button"
@@ -198,7 +199,6 @@ export const SoilWaterAnalyserSection: React.FC<SoilWaterAnalyserSectionProps> =
 
         <div className="bg-white border border-[#DCE2D7] rounded-2xl p-5 sm:p-8 space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Upload Lab File */}
             <div className="rounded-2xl border border-dashed border-[#9DB2A2] bg-[#FAF9F5] p-5 space-y-4 flex flex-col justify-between">
               <div className="space-y-2">
                 <p className="text-sm font-semibold text-[#18291E] flex items-center gap-2">
@@ -235,26 +235,39 @@ export const SoilWaterAnalyserSection: React.FC<SoilWaterAnalyserSectionProps> =
               </label>
             </div>
 
-            {/* Or Enter Parameters Manually */}
             <div className="lg:col-span-2 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#3B4C40] mb-1">District</label>
-                  <input
-                    type="text"
+                  <label className="block text-xs font-semibold text-[#3B4C40] mb-1">{t.stateLabel}</label>
+                  <select
+                    value={stateName}
+                    onChange={(e) => {
+                      setStateName(e.target.value);
+                      const found = INDIA_STATES_AND_UTS.find((s) => s.name === e.target.value);
+                      if (found?.districts[0]) setDistrict(found.districts[0]);
+                    }}
+                    className="w-full min-h-[40px] px-3 rounded-lg border border-[#CED6C8] bg-[#FAF9F5] text-sm"
+                  >
+                    {INDIA_STATES_AND_UTS.map((s) => (
+                      <option key={s.name} value={s.name}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#3B4C40] mb-1">{t.districtLabel}</label>
+                  <select
                     value={district}
                     onChange={(e) => setDistrict(e.target.value)}
                     className="w-full min-h-[40px] px-3 rounded-lg border border-[#CED6C8] bg-[#FAF9F5] text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#3B4C40] mb-1">State</label>
-                  <input
-                    type="text"
-                    value={stateName}
-                    onChange={(e) => setStateName(e.target.value)}
-                    className="w-full min-h-[40px] px-3 rounded-lg border border-[#CED6C8] bg-[#FAF9F5] text-sm"
-                  />
+                  >
+                    {activeStateObj.districts.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
@@ -305,7 +318,7 @@ export const SoilWaterAnalyserSection: React.FC<SoilWaterAnalyserSectionProps> =
               className="min-h-[46px] px-6 py-2.5 rounded-xl bg-[#166534] text-white text-sm font-semibold hover:bg-[#14532D] disabled:opacity-60 transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>Analyse {reportType === 'soil' ? 'Soil' : 'Water'} Report</span>
+              <span>{t.analyseReportBtn}</span>
             </button>
             <button
               type="button"
@@ -313,7 +326,7 @@ export const SoilWaterAnalyserSection: React.FC<SoilWaterAnalyserSectionProps> =
               onClick={() => runAnalysis(true)}
               className="min-h-[46px] px-5 py-2.5 rounded-xl border border-[#CED6C8] bg-white text-sm font-medium text-[#3B4C40] hover:bg-[#F2F4EF] transition-colors cursor-pointer"
             >
-              Load Sample {reportType === 'soil' ? 'Soil' : 'Water'} Analysis
+              {t.sampleReportBtn}
             </button>
           </div>
         </div>

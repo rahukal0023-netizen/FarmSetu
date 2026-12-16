@@ -1,10 +1,15 @@
 export type SupportedLanguage = 'en' | 'hi' | 'mr';
 
+export type AdminRole = 'super_admin' | 'research_admin' | 'data_analyst' | 'support_admin';
+
 export interface UploadedFilePayload {
   name: string;
   mimeType: string;
   base64Data: string;
   sizeBytes: number;
+  originalSizeBytes?: number;
+  width?: number;
+  height?: number;
   previewUrl?: string;
 }
 
@@ -38,9 +43,35 @@ export interface WeatherSnapshot {
   summary: string;
 }
 
+export interface StructuredProblemItem {
+  name: string;
+  confidence: 'high' | 'moderate' | 'low';
+  reason: string;
+}
+
+export interface StructuredSolutionItem {
+  title: string;
+  steps: string[];
+  required_materials?: string[];
+  estimated_cost_inr: string;
+  benefits: string[];
+  risks: string[];
+  time_required: string;
+}
+
 export interface CropDiagnosisResult {
+  success?: boolean;
   analysisMode: 'live_ai' | 'demo_sample';
   modelUsed: string;
+  latencyMs?: number;
+  crop_name?: string;
+  image_observations?: string[];
+  possible_problems?: StructuredProblemItem[];
+  additional_information_needed?: string[];
+  solutions?: StructuredSolutionItem[];
+  expert_verification_required?: boolean;
+  references?: string[];
+  summary?: string;
   identifiedCrop: string;
   cropIdentificationConfidence: 'high' | 'moderate' | 'low' | 'unknown';
   visibleSymptoms: string[];
@@ -154,6 +185,7 @@ export interface FarmerRecordDoc {
   receiptToken: string;
   farmerName?: string;
   village?: string;
+  taluka?: string;
   district: string;
   state: string;
   pinCode?: string;
@@ -199,11 +231,52 @@ export interface RdAccessRequestDoc {
   contactName: string;
   contactEmail: string;
   researchPurpose: string;
+  requestedDataset?: string;
+  intendedUse?: string;
   targetRegions: string;
   agreedToEthicsCharter: boolean;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'pending' | 'under_review' | 'approved' | 'rejected';
   reviewedBy?: string;
+  approvedBySuperAdmin?: string;
   createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface KnowledgeEntryDoc {
+  entryId: string;
+  title: string;
+  sourceType: 'ICAR' | 'KVK' | 'Agricultural University' | 'CIBRC' | 'AI Draft';
+  crop: string;
+  region: string;
+  summary: string;
+  treatmentGuidance: string;
+  referenceUrl?: string;
+  status: 'verified' | 'under_review' | 'outdated';
+  aiGenerated: boolean;
+  approvedBy?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AdminUserDoc {
+  uid: string;
+  email: string;
+  displayName?: string;
+  role: AdminRole;
+  active: boolean;
+  createdBy?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface SystemSettingsDoc {
+  settingId: string;
+  rateLimitPerMinute: number;
+  maxUploadMb: number;
+  allowDemoFallback: boolean;
+  retentionDays: number;
+  maintenanceBanner: string;
+  updatedBy: string;
   updatedAt?: unknown;
 }
 
@@ -211,6 +284,7 @@ export interface AuditLogDoc {
   logId: string;
   action: string;
   actorEmail: string;
+  actorRole?: string;
   targetId: string;
   details?: string;
   createdAt?: unknown;

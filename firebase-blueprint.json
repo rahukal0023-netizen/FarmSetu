@@ -2,7 +2,7 @@
   "entities": {
     "FarmerRecord": {
       "title": "FarmerRecord",
-      "description": "Private farmer consultation record (Layer A) storing optional name, location, uploaded report metadata, AI diagnosis, and farmer feedback. Accessible only by receipt token or administrator.",
+      "description": "Private farmer consultation record (Layer A) storing optional name, location, uploaded report metadata, AI diagnosis, and farmer feedback.",
       "type": "object",
       "properties": {
         "recordId": { "type": "string", "minLength": 20, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -10,6 +10,7 @@
         "receiptToken": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "farmerName": { "type": "string", "maxLength": 120 },
         "village": { "type": "string", "maxLength": 120 },
+        "taluka": { "type": "string", "maxLength": 120 },
         "district": { "type": "string", "minLength": 1, "maxLength": 120 },
         "state": { "type": "string", "minLength": 1, "maxLength": 120 },
         "pinCode": { "type": "string", "maxLength": 12, "pattern": "^(|[0-9]{6})$" },
@@ -46,7 +47,7 @@
     },
     "ResearchInsight": {
       "title": "ResearchInsight",
-      "description": "Anonymised agricultural research record (Layer B) created only with explicit farmer consent. Strictly stripped of farmer name, village, and PIN code.",
+      "description": "Anonymised agricultural research record (Layer B) created only with explicit farmer consent. Strictly stripped of PII.",
       "type": "object",
       "properties": {
         "insightId": { "type": "string", "minLength": 10, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -83,7 +84,7 @@
     },
     "RdAccessRequest": {
       "title": "RdAccessRequest",
-      "description": "Institutional request from ICAR, agricultural universities, KVKs, or research organisations for approved anonymised dataset access.",
+      "description": "Institutional request for approved anonymised dataset access requiring Super Admin approval.",
       "type": "object",
       "properties": {
         "requestId": { "type": "string", "minLength": 10, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -92,10 +93,13 @@
         "contactName": { "type": "string", "minLength": 2, "maxLength": 120 },
         "contactEmail": { "type": "string", "minLength": 5, "maxLength": 160 },
         "researchPurpose": { "type": "string", "minLength": 10, "maxLength": 1500 },
+        "requestedDataset": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "intendedUse": { "type": "string", "minLength": 5, "maxLength": 1000 },
         "targetRegions": { "type": "string", "minLength": 2, "maxLength": 300 },
         "agreedToEthicsCharter": { "type": "boolean" },
-        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "status": { "type": "string", "enum": ["pending", "under_review", "approved", "rejected"] },
         "reviewedBy": { "type": "string", "maxLength": 160 },
+        "approvedBySuperAdmin": { "type": "string", "maxLength": 160 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -113,31 +117,103 @@
         "updatedAt"
       ]
     },
+    "KnowledgeEntry": {
+      "title": "KnowledgeEntry",
+      "description": "Validated ICAR, KVK, Agricultural University, or CIBRC agricultural research & treatment guidance.",
+      "type": "object",
+      "properties": {
+        "entryId": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 240 },
+        "sourceType": { "type": "string", "enum": ["ICAR", "KVK", "Agricultural University", "CIBRC", "AI Draft"] },
+        "crop": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "region": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "summary": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "treatmentGuidance": { "type": "string", "minLength": 10, "maxLength": 3000 },
+        "referenceUrl": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["verified", "under_review", "outdated"] },
+        "aiGenerated": { "type": "boolean" },
+        "approvedBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "entryId",
+        "title",
+        "sourceType",
+        "crop",
+        "region",
+        "summary",
+        "treatmentGuidance",
+        "status",
+        "aiGenerated",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorised FarmSetu administrator record with 4-role RBAC and active deactivation flag.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 5, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 5, "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "research_admin", "data_analyst", "support_admin"] },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "active", "createdAt", "updatedAt"]
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "Operational settings managed by Super Admin.",
+      "type": "object",
+      "properties": {
+        "settingId": { "type": "string", "minLength": 3, "maxLength": 64 },
+        "rateLimitPerMinute": { "type": "number" },
+        "maxUploadMb": { "type": "number" },
+        "allowDemoFallback": { "type": "boolean" },
+        "retentionDays": { "type": "number" },
+        "maintenanceBanner": { "type": "string", "maxLength": 400 },
+        "updatedBy": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["settingId", "rateLimitPerMinute", "maxUploadMb", "allowDemoFallback", "retentionDays", "updatedBy", "updatedAt"]
+    },
     "AuditLog": {
       "title": "AuditLog",
-      "description": "Immutable audit log tracking research-data exports, consent withdrawals, and admin reviews.",
+      "description": "Immutable audit log tracking research exports, knowledge approvals, R&D decisions, and admin governance.",
       "type": "object",
       "properties": {
         "logId": { "type": "string", "minLength": 10, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "action": { "type": "string", "enum": ["dataset_export", "rd_request_approved", "rd_request_rejected", "consent_withdrawn", "record_deleted", "admin_added"] },
+        "action": {
+          "type": "string",
+          "enum": [
+            "dataset_export",
+            "rd_request_approved",
+            "rd_request_rejected",
+            "rd_request_under_review",
+            "consent_withdrawn",
+            "record_deleted",
+            "admin_added",
+            "admin_updated",
+            "admin_deactivated",
+            "knowledge_created",
+            "knowledge_verified",
+            "knowledge_updated",
+            "settings_updated",
+            "admin_login"
+          ]
+        },
         "actorEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "actorRole": { "type": "string", "maxLength": 40 },
         "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "details": { "type": "string", "maxLength": 500 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["logId", "action", "actorEmail", "targetId", "createdAt"]
-    },
-    "AdminUser": {
-      "title": "AdminUser",
-      "description": "Authorised FarmSetu platform administrator record.",
-      "type": "object",
-      "properties": {
-        "uid": { "type": "string", "minLength": 5, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "email": { "type": "string", "minLength": 5, "maxLength": 160 },
-        "role": { "type": "string", "enum": ["admin", "reviewer"] },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["uid", "email", "role", "createdAt"]
     }
   },
   "firestore": {
@@ -151,15 +227,23 @@
     },
     "/rd_access_requests/{requestId}": {
       "schema": { "$ref": "#/entities/RdAccessRequest" },
-      "description": "R&D partner dataset access requests requiring admin approval."
+      "description": "R&D partner dataset access requests requiring Super Admin approval."
     },
-    "/audit_logs/{logId}": {
-      "schema": { "$ref": "#/entities/AuditLog" },
-      "description": "Immutable audit log of research data access and governance actions."
+    "/knowledge_base/{entryId}": {
+      "schema": { "$ref": "#/entities/KnowledgeEntry" },
+      "description": "Agricultural research & ICAR/KVK curated knowledge base."
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },
-      "description": "Platform administrator RBAC records."
+      "description": "4-role RBAC administrator registry."
+    },
+    "/system_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSettings" },
+      "description": "Super Admin system governance configuration."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable governance and data-access audit log."
     }
   }
 }

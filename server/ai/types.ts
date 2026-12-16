@@ -7,9 +7,19 @@ export interface UploadedFilePayload {
   sizeBytes: number;
 }
 
+export interface VerifiedKnowledgeContext {
+  title: string;
+  sourceType: string;
+  crop: string;
+  region: string;
+  treatmentGuidance: string;
+  referenceUrl?: string;
+}
+
 export interface FarmerDiagnosisRequest {
   farmerName?: string;
   village?: string;
+  taluka?: string;
   district: string;
   state: string;
   pinCode?: string;
@@ -19,6 +29,7 @@ export interface FarmerDiagnosisRequest {
   soilReport?: UploadedFilePayload;
   waterReport?: UploadedFilePayload;
   weatherSummary?: string;
+  verifiedKnowledge?: VerifiedKnowledgeContext[];
 }
 
 export interface SolutionDetail {
@@ -37,9 +48,37 @@ export interface SolutionDetail {
   references: string[];
 }
 
+export interface StructuredProblemItem {
+  name: string;
+  confidence: 'high' | 'moderate' | 'low';
+  reason: string;
+}
+
+export interface StructuredSolutionItem {
+  title: string;
+  steps: string[];
+  required_materials?: string[];
+  estimated_cost_inr: string;
+  benefits: string[];
+  risks: string[];
+  time_required: string;
+}
+
 export interface CropDiagnosisResult {
+  success: boolean;
   analysisMode: 'live_ai' | 'demo_sample';
   modelUsed: string;
+  latencyMs?: number;
+  // Section 5 canonical JSON fields
+  crop_name: string;
+  image_observations: string[];
+  possible_problems: StructuredProblemItem[];
+  additional_information_needed: string[];
+  solutions: StructuredSolutionItem[];
+  expert_verification_required: boolean;
+  references: string[];
+  summary: string;
+  // Existing UI-compatible fields mapped from the same verified response
   identifiedCrop: string;
   cropIdentificationConfidence: 'high' | 'moderate' | 'low' | 'unknown';
   visibleSymptoms: string[];

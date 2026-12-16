@@ -1,13 +1,14 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
-  GoogleAuthProvider,
-  signInWithPopup,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signOut,
   type User,
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
@@ -24,12 +25,16 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type {
+  AdminRole,
+  AdminUserDoc,
   AuditLogDoc,
   FarmerRecordDoc,
+  KnowledgeEntryDoc,
   RdAccessRequestDoc,
   ResearchInsightDoc,
   SavedConsultationReceipt,
   SupportedLanguage,
+  SystemSettingsDoc,
 } from '../types/farmsetu';
 
 const app = initializeApp(firebaseConfig);
@@ -125,6 +130,7 @@ function generateReceiptCode(): string {
 export async function saveConsultationDualLayer(params: {
   farmerName?: string;
   village?: string;
+  taluka?: string;
   district: string;
   state: string;
   pinCode?: string;
@@ -178,6 +184,7 @@ export async function saveConsultationDualLayer(params: {
 
   if (params.farmerName?.trim()) farmerPayload.farmerName = params.farmerName.trim().slice(0, 120);
   if (params.village?.trim()) farmerPayload.village = params.village.trim().slice(0, 120);
+  if (params.taluka?.trim()) farmerPayload.taluka = params.taluka.trim().slice(0, 120);
   if (params.pinCode?.trim() && /^[0-9]{6}$/.test(params.pinCode.trim())) {
     farmerPayload.pinCode = params.pinCode.trim();
   }
@@ -185,7 +192,6 @@ export async function saveConsultationDualLayer(params: {
 
   batch.set(farmerRef, farmerPayload);
 
-  // Layer B: strictly PII-free anonymised research record, created ONLY with explicit consent
   if (params.consentResearchSharing && insightId) {
     const insightRef = doc(db, 'research_insights', insightId);
     const insightPayload: Record<string, unknown> = {
@@ -255,7 +261,7 @@ export async function submitFarmerFeedback(params: {
         });
       }
     } catch {
-      // Proceed with private record feedback update even if insight already updated
+      // Non-blocking insight update
     }
   }
 
@@ -286,6 +292,7 @@ export async function withdrawConsentAndErasePii(recordId: string): Promise<void
     consentResearchSharing: false,
     farmerName: '',
     village: '',
+    taluka: '',
     pinCode: '',
     problemDescription: '[Erased by farmer consent withdrawal]',
     updatedAt: serverTimestamp(),
@@ -306,7 +313,7 @@ export async function withdrawConsentAndErasePii(recordId: string): Promise<void
   }
 }
 
-export async function fetchAnonymisedInsights(maxCount = 80): Promise<ResearchInsightDoc[]> {
+export async function fetchAnonymisedInsights(maxCount = 120): Promise<ResearchInsightDoc[]> {
   const path = 'research_insights';
   try {
     const q = query(
@@ -329,6 +336,8 @@ export async function submitRdAccessRequest(params: {
   contactName: string;
   contactEmail: string;
   researchPurpose: string;
+  requestedDataset: string;
+  intendedUse: string;
   targetRegions: string;
 }): Promise<string> {
   const requestId = generateSecureId('rdreq', 18);
@@ -341,6 +350,8 @@ export async function submitRdAccessRequest(params: {
       contactName: params.contactName.trim().slice(0, 120),
       contactEmail: params.contactEmail.trim().slice(0, 160),
       researchPurpose: params.researchPurpose.trim().slice(0, 1500),
+      requestedDataset: params.requestedDataset.trim().slice(0, 200),
+      intendedUse: params.intendedUse.trim().slice(0, 1000),
       targetRegions: params.targetRegions.trim().slice(0, 300),
       agreedToEthicsCharter: true,
       status: 'pending',
@@ -353,68 +364,169 @@ export async function submitRdAccessRequest(params: {
   }
 }
 
-export async function signInWithGoogleForAdmin(): Promise<User> {
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await signInWithPopup(auth, provider);
+// --- Administrator Email/Password Auth & Server-Verified Governance ---
+
+export async function signInAdminWithEmail(email: string, password: string): Promise<User> {
+  const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
   return cred.user;
+}
+
+export async function sendAdminPasswordReset(email: string): Promise<void> {
+  await sendPasswordResetEmail(auth, email.trim());
 }
 
 export async function signOutAdmin(): Promise<void> {
   await signOut(auth);
 }
 
-export async function fetchAdminDashboardData(): Promise<{
+export interface VerifiedAdminProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: AdminRole;
+  active: boolean;
+}
+
+export async function verifyAdminSessionOnServer(user: User): Promise<VerifiedAdminProfile> {
+  const idToken = await user.getIdToken(true);
+  const resp = await fetch('/api/admin/session', {
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+  });
+  const data = await resp.json();
+  if (!resp.ok || !data?.authenticated) {
+    throw new Error(data?.error || 'Administrator authorization rejected by server.');
+  }
+  return data.admin as VerifiedAdminProfile;
+}
+
+export async function fetchAdminTelemetryOnServer(user: User) {
+  const idToken = await user.getIdToken();
+  const resp = await fetch('/api/admin/telemetry', {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  if (!resp.ok) {
+    const data = await resp.json().catch(() => ({}));
+    throw new Error(data?.error || 'Unable to load server telemetry.');
+  }
+  return resp.json();
+}
+
+export async function exportResearchCsvOnServer(
+  user: User,
+  filters: { state?: string; district?: string; crop?: string; category?: string }
+): Promise<{ recordCount: number; csvContent: string; exportedAt: string }> {
+  const idToken = await user.getIdToken();
+  const resp = await fetch('/api/admin/export-research-csv', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(filters),
+  });
+  const data = await resp.json();
+  if (!resp.ok) throw new Error(data?.error || 'Export failed.');
+  return data;
+}
+
+export async function generateKnowledgeDraftOnServer(
+  user: User,
+  params: { topic: string; crop: string; region: string }
+): Promise<{ title: string; summary: string; treatmentGuidance: string; referenceHint: string }> {
+  const idToken = await user.getIdToken();
+  const resp = await fetch('/api/admin/knowledge-ai-draft', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(params),
+  });
+  const data = await resp.json();
+  if (!resp.ok) throw new Error(data?.error || 'Knowledge AI draft failed.');
+  return data;
+}
+
+export async function fetchAdminPortalCollections(role: AdminRole): Promise<{
   farmerRecords: FarmerRecordDoc[];
   researchInsights: ResearchInsightDoc[];
   rdRequests: RdAccessRequestDoc[];
+  knowledgeEntries: KnowledgeEntryDoc[];
+  adminUsers: AdminUserDoc[];
+  systemSettings: SystemSettingsDoc | null;
   auditLogs: AuditLogDoc[];
 }> {
   try {
-    const [farmerSnap, insightSnap, rdSnap, logSnap] = await Promise.all([
-      getDocs(query(collection(db, 'farmer_records'), orderBy('createdAt', 'desc'), limit(100))),
+    const canViewFarmerLayerA = role !== 'data_analyst';
+
+    const [farmerSnap, insightSnap, rdSnap, kbSnap, adminsSnap, settingsSnap, logSnap] = await Promise.all([
+      canViewFarmerLayerA
+        ? getDocs(query(collection(db, 'farmer_records'), orderBy('createdAt', 'desc'), limit(200)))
+        : Promise.resolve(null),
       getDocs(
         query(
           collection(db, 'research_insights'),
           where('isAnonymised', '==', true),
           where('containsPii', '==', false),
           orderBy('createdAt', 'desc'),
-          limit(100)
+          limit(200)
         )
       ),
-      getDocs(query(collection(db, 'rd_access_requests'), orderBy('createdAt', 'desc'), limit(50))),
-      getDocs(query(collection(db, 'audit_logs'), orderBy('createdAt', 'desc'), limit(50))),
+      getDocs(query(collection(db, 'rd_access_requests'), orderBy('createdAt', 'desc'), limit(100))),
+      getDocs(query(collection(db, 'knowledge_base'), orderBy('updatedAt', 'desc'), limit(100))),
+      getDocs(query(collection(db, 'admins'), limit(50))),
+      getDoc(doc(db, 'system_settings', 'global_config')),
+      getDocs(query(collection(db, 'audit_logs'), orderBy('createdAt', 'desc'), limit(100))),
     ]);
 
     return {
-      farmerRecords: farmerSnap.docs.map((d) => d.data() as FarmerRecordDoc),
+      farmerRecords: farmerSnap ? farmerSnap.docs.map((d) => d.data() as FarmerRecordDoc) : [],
       researchInsights: insightSnap.docs.map((d) => d.data() as ResearchInsightDoc),
       rdRequests: rdSnap.docs.map((d) => d.data() as RdAccessRequestDoc),
+      knowledgeEntries: kbSnap.docs.map((d) => d.data() as KnowledgeEntryDoc),
+      adminUsers: adminsSnap.docs.map((d) => d.data() as AdminUserDoc),
+      systemSettings: settingsSnap.exists() ? (settingsSnap.data() as SystemSettingsDoc) : null,
       auditLogs: logSnap.docs.map((d) => d.data() as AuditLogDoc),
     };
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, 'admin_dashboard');
+    handleFirestoreError(error, OperationType.LIST, 'admin_portal_collections');
   }
 }
 
 export async function reviewRdAccessRequest(params: {
   requestId: string;
-  decision: 'approved' | 'rejected';
-  reviewerEmail: string;
+  decision: 'under_review' | 'approved' | 'rejected';
+  actorEmail: string;
+  actorRole: AdminRole;
 }): Promise<void> {
   const logId = generateSecureId('log', 18);
   const batch = writeBatch(db);
-  batch.update(doc(db, 'rd_access_requests', params.requestId), {
+  const updates: Record<string, unknown> = {
     status: params.decision,
-    reviewedBy: params.reviewerEmail.slice(0, 160),
+    reviewedBy: params.actorEmail.slice(0, 160),
     updatedAt: serverTimestamp(),
-  });
+  };
+  if (params.decision === 'approved' || params.decision === 'rejected') {
+    updates.approvedBySuperAdmin = params.actorEmail.slice(0, 160);
+  }
+  batch.update(doc(db, 'rd_access_requests', params.requestId), updates);
+
+  const action =
+    params.decision === 'approved'
+      ? 'rd_request_approved'
+      : params.decision === 'rejected'
+      ? 'rd_request_rejected'
+      : 'rd_request_under_review';
+
   batch.set(doc(db, 'audit_logs', logId), {
     logId,
-    action: params.decision === 'approved' ? 'rd_request_approved' : 'rd_request_rejected',
-    actorEmail: params.reviewerEmail.slice(0, 160),
+    action,
+    actorEmail: params.actorEmail.slice(0, 160),
+    actorRole: params.actorRole,
     targetId: params.requestId,
-    details: `R&D dataset request ${params.decision} by administrator.`,
+    details: `R&D partner request marked ${params.decision}.`,
     createdAt: serverTimestamp(),
   });
 
@@ -425,23 +537,88 @@ export async function reviewRdAccessRequest(params: {
   }
 }
 
-export async function logDatasetExportAudit(actorEmail: string, recordCount: number): Promise<void> {
+export async function upsertKnowledgeEntry(params: {
+  entryId?: string;
+  title: string;
+  sourceType: 'ICAR' | 'KVK' | 'Agricultural University' | 'CIBRC' | 'AI Draft';
+  crop: string;
+  region: string;
+  summary: string;
+  treatmentGuidance: string;
+  referenceUrl?: string;
+  status: 'verified' | 'under_review' | 'outdated';
+  aiGenerated: boolean;
+  actorEmail: string;
+  actorRole: AdminRole;
+}): Promise<string> {
+  const isNew = !params.entryId;
+  const entryId = params.entryId || generateSecureId('kb', 14);
   const logId = generateSecureId('log', 18);
+  const batch = writeBatch(db);
+
+  const payload: Record<string, unknown> = {
+    entryId,
+    title: params.title.trim().slice(0, 240),
+    sourceType: params.sourceType,
+    crop: params.crop.trim().slice(0, 120),
+    region: params.region.trim().slice(0, 160),
+    summary: params.summary.trim().slice(0, 2000),
+    treatmentGuidance: params.treatmentGuidance.trim().slice(0, 3000),
+    status: params.status,
+    aiGenerated: params.aiGenerated,
+    updatedAt: serverTimestamp(),
+  };
+  if (params.referenceUrl?.trim()) payload.referenceUrl = params.referenceUrl.trim().slice(0, 400);
+  if (params.status === 'verified') payload.approvedBy = params.actorEmail.slice(0, 160);
+
+  if (isNew) {
+    payload.createdAt = serverTimestamp();
+    batch.set(doc(db, 'knowledge_base', entryId), payload);
+  } else {
+    batch.update(doc(db, 'knowledge_base', entryId), payload);
+  }
+
+  batch.set(doc(db, 'audit_logs', logId), {
+    logId,
+    action: params.status === 'verified' ? 'knowledge_verified' : isNew ? 'knowledge_created' : 'knowledge_updated',
+    actorEmail: params.actorEmail.slice(0, 160),
+    actorRole: params.actorRole,
+    targetId: entryId,
+    details: `${params.sourceType} entry "${params.title.slice(0, 80)}" saved as ${params.status}.`,
+    createdAt: serverTimestamp(),
+  });
+
   try {
-    await setDoc(doc(db, 'audit_logs', logId), {
-      logId,
-      action: 'dataset_export',
-      actorEmail: actorEmail.slice(0, 160),
-      targetId: 'research_insights',
-      details: `Exported ${recordCount} PII-free anonymised research records as CSV.`,
-      createdAt: serverTimestamp(),
-    });
+    await batch.commit();
+    return entryId;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `audit_logs/${logId}`);
+    handleFirestoreError(error, OperationType.WRITE, `knowledge_base/${entryId}`);
   }
 }
 
-export async function removeResearchInsightByAdmin(insightId: string, actorEmail: string): Promise<void> {
+export async function removeKnowledgeEntry(entryId: string, actorEmail: string, actorRole: AdminRole) {
+  const logId = generateSecureId('log', 18);
+  try {
+    await deleteDoc(doc(db, 'knowledge_base', entryId));
+    await setDoc(doc(db, 'audit_logs', logId), {
+      logId,
+      action: 'record_deleted',
+      actorEmail: actorEmail.slice(0, 160),
+      actorRole,
+      targetId: entryId,
+      details: 'Super Admin deleted knowledge base entry.',
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `knowledge_base/${entryId}`);
+  }
+}
+
+export async function removeResearchInsightByAdmin(
+  insightId: string,
+  actorEmail: string,
+  actorRole: AdminRole
+): Promise<void> {
   const logId = generateSecureId('log', 18);
   const batch = writeBatch(db);
   batch.delete(doc(db, 'research_insights', insightId));
@@ -449,6 +626,7 @@ export async function removeResearchInsightByAdmin(insightId: string, actorEmail
     logId,
     action: 'record_deleted',
     actorEmail: actorEmail.slice(0, 160),
+    actorRole,
     targetId: insightId,
     details: 'Administrator removed research insight document during dataset curation.',
     createdAt: serverTimestamp(),
@@ -460,24 +638,90 @@ export async function removeResearchInsightByAdmin(insightId: string, actorEmail
   }
 }
 
-export async function syncAdminUserRecord(user: User): Promise<void> {
-  if (!user.email) return;
-  try {
-    await updateDoc(doc(db, 'admins', user.uid), {
-      email: user.email,
-      role: 'admin',
+export async function saveAdminUserBySuperAdmin(params: {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: AdminRole;
+  active: boolean;
+  isNew: boolean;
+  actorEmail: string;
+}): Promise<void> {
+  const logId = generateSecureId('log', 18);
+  const batch = writeBatch(db);
+  const ref = doc(db, 'admins', params.uid.trim());
+
+  if (params.isNew) {
+    batch.set(ref, {
+      uid: params.uid.trim(),
+      email: params.email.trim().slice(0, 160),
+      displayName: params.displayName.trim().slice(0, 120),
+      role: params.role,
+      active: params.active,
+      createdBy: params.actorEmail.slice(0, 160),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
-  } catch {
-    // Only pre-authorized or bootstrapped email creates/updates when rules permit
-    try {
-      await setDoc(doc(db, 'admins', user.uid), {
-        uid: user.uid,
-        email: user.email,
-        role: 'admin',
-        createdAt: serverTimestamp(),
-      });
-    } catch {
-      // Non-admin sign-in silently handled by UI authorization check
-    }
+  } else {
+    batch.update(ref, {
+      email: params.email.trim().slice(0, 160),
+      displayName: params.displayName.trim().slice(0, 120),
+      role: params.role,
+      active: params.active,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  batch.set(doc(db, 'audit_logs', logId), {
+    logId,
+    action: params.isNew ? 'admin_added' : params.active ? 'admin_updated' : 'admin_deactivated',
+    actorEmail: params.actorEmail.slice(0, 160),
+    actorRole: 'super_admin',
+    targetId: params.uid.trim(),
+    details: `${params.email} role=${params.role}, active=${params.active}`,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `admins/${params.uid}`);
+  }
+}
+
+export async function saveSystemSettingsBySuperAdmin(params: {
+  rateLimitPerMinute: number;
+  maxUploadMb: number;
+  allowDemoFallback: boolean;
+  retentionDays: number;
+  maintenanceBanner: string;
+  actorEmail: string;
+}): Promise<void> {
+  const logId = generateSecureId('log', 18);
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'system_settings', 'global_config'), {
+    settingId: 'global_config',
+    rateLimitPerMinute: params.rateLimitPerMinute,
+    maxUploadMb: params.maxUploadMb,
+    allowDemoFallback: params.allowDemoFallback,
+    retentionDays: params.retentionDays,
+    maintenanceBanner: params.maintenanceBanner.trim().slice(0, 400),
+    updatedBy: params.actorEmail.slice(0, 160),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'audit_logs', logId), {
+    logId,
+    action: 'settings_updated',
+    actorEmail: params.actorEmail.slice(0, 160),
+    actorRole: 'super_admin',
+    targetId: 'global_config',
+    details: `RateLimit=${params.rateLimitPerMinute}/min, MaxUpload=${params.maxUploadMb}MB, Retention=${params.retentionDays}d`,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'system_settings/global_config');
   }
 }

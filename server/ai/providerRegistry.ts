@@ -1,3 +1,4 @@
+import { GoogleGenAI } from '@google/genai';
 import { GeminiAgriculturalProvider } from './geminiProvider.ts';
 import type { AIProviderInfo } from './types.ts';
 
@@ -8,8 +9,11 @@ export interface UsageMetrics {
   diagnoseCalls: number;
   reportCalls: number;
   cropDiscoveryCalls: number;
+  knowledgeDraftCalls: number;
   weatherLookups: number;
   demoFallbackCalls: number;
+  estimatedTokensUsed: number;
+  estimatedCostInr: number;
   lastError?: string;
 }
 
@@ -18,16 +22,78 @@ export const runtimeUsageMetrics: UsageMetrics = {
   diagnoseCalls: 0,
   reportCalls: 0,
   cropDiscoveryCalls: 0,
+  knowledgeDraftCalls: 0,
   weatherLookups: 0,
   demoFallbackCalls: 0,
+  estimatedTokensUsed: 0,
+  estimatedCostInr: 0,
 };
+
+export function recordEstimatedAiCost(estimatedTokens: number) {
+  runtimeUsageMetrics.estimatedTokensUsed += estimatedTokens;
+  // Conservative blended cost estimate in INR (~₹0.000018 per token for flash/hydrogen tier)
+  runtimeUsageMetrics.estimatedCostInr = Number(
+    (runtimeUsageMetrics.estimatedCostInr + estimatedTokens * 0.000018).toFixed(4)
+  );
+}
+
+export async function generateKnowledgeBaseDraft(params: {
+  topic: string;
+  crop: string;
+  region: string;
+}) {
+  if (!geminiProvider.isConfigured()) {
+    throw new Error('GEMINI_API_KEY is not configured on the server.');
+  }
+  const ai = new GoogleGenAI({
+    apiKey: process.env.GEMINI_API_KEY,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+
+  const interaction = await ai.interactions.create({
+    model: 'gemini-3.5-flash-lite',
+    system_instruction:
+      'You are an Indian ICAR Agronomist drafting a structured knowledge base summary for administrator review. Never invent unapproved chemical pesticide dosages.',
+    input: `Draft an evidence-based agricultural guidance note for Indian farmers.
+Topic: ${params.topic}
+Crop: ${params.crop}
+Region: ${params.region}
+Return strict JSON with fields: title, summary, treatmentGuidance, referenceHint.`,
+    store: false,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          summary: { type: 'string' },
+          treatmentGuidance: { type: 'string' },
+          referenceHint: { type: 'string' },
+        },
+        required: ['title', 'summary', 'treatmentGuidance', 'referenceHint'],
+      },
+    },
+  });
+
+  runtimeUsageMetrics.totalAiRequests += 1;
+  runtimeUsageMetrics.knowledgeDraftCalls += 1;
+  recordEstimatedAiCost(1400);
+
+  return JSON.parse(interaction.output_text?.trim() || '{}') as {
+    title: string;
+    summary: string;
+    treatmentGuidance: string;
+    referenceHint: string;
+  };
+}
 
 export function getRegisteredProviders(): AIProviderInfo[] {
   const geminiReady = geminiProvider.isConfigured();
   return [
     {
-      id: 'gemini-4-hydrogen',
-      name: 'Google Gemini 4 Hydrogen',
+      id: 'gemini-3.5-flash-lite',
+      name: 'Google Gemini 3.5 Flash Lite',
       role: 'Primary Multimodal Crop Image, PDF Lab Report & Multilingual Agronomic Reasoning',
       status: geminiReady ? 'connected' : 'not_configured',
       details: geminiReady
@@ -36,15 +102,15 @@ export function getRegisteredProviders(): AIProviderInfo[] {
     },
     {
       id: 'icar-knowledge-standards',
-      name: 'ICAR Soil, Water & District Agro-Zone Standards',
-      role: 'Verified Soil Health Card & CSSRI Irrigation Water Threshold Grounding',
+      name: 'ICAR Soil, Water & Verified Knowledge Base',
+      role: 'Verified Soil Health Card, CSSRI Water Thresholds & Admin-Approved Research Priorities',
       status: 'active_reference',
-      details: 'Active deterministic threshold validation for 10 soil and 8 water parameters across Indian agro-climatic zones.',
+      details: 'Active deterministic threshold validation plus admin-verified ICAR/KVK knowledge injection.',
     },
     {
       id: 'open-meteo-weather',
       name: 'Open-Meteo Free Agro-Weather Feed',
-      role: 'Live district temperature, humidity, and 3-day rainfall forecast',
+      role: 'Live district temperature, humidity, and 3-day rainfall forecast across all 36 States & UTs',
       status: 'connected',
       details: 'Active no-key public weather API feeding humidity & rain risk context into crop diagnostics.',
     },

@@ -14,7 +14,7 @@ service cloud.firestore {
 
     // --- Primitive Helpers ---
     function isValidId(id) {
-      return id is string && id.size() >= 10 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 8 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidPrivateRecordId(id) {
@@ -33,11 +33,24 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isAdmin() {
-      return isSignedIn() && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (request.auth.token.email == 'rahulkalkar2011@gmail.com' && request.auth.token.email_verified == true)
-      );
+    // Strictly read RBAC role & active flag from /admins/{uid} (ZERO hardcoded emails or client claims)
+    function adminDoc() {
+      return get(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isActiveAdmin() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        adminDoc().data.active == true &&
+        adminDoc().data.role in ['super_admin', 'research_admin', 'data_analyst', 'support_admin'];
+    }
+
+    function hasAdminRole(allowedRoles) {
+      return isActiveAdmin() && adminDoc().data.role in allowedRoles;
+    }
+
+    function isSuperAdmin() {
+      return hasAdminRole(['super_admin']);
     }
 
     // --- Validation Blueprints ---
@@ -48,7 +61,7 @@ service cloud.firestore {
           'consentWithdrawn', 'feedbackStatus', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'recordId', 'receiptCode', 'receiptToken', 'farmerName', 'village',
+          'recordId', 'receiptCode', 'receiptToken', 'farmerName', 'village', 'taluka',
           'district', 'state', 'pinCode', 'language', 'consultationType',
           'crop', 'problemDescription', 'diagnosisSummary', 'confidenceLevel',
           'recommendedOption', 'consentResearchSharing', 'consentWithdrawn',
@@ -60,6 +73,7 @@ service cloud.firestore {
         data.receiptToken is string && data.receiptToken.size() >= 16 && data.receiptToken.size() <= 128 && data.receiptToken.matches('^[a-zA-Z0-9_\\-]+$') &&
         (!('farmerName' in data) || (data.farmerName is string && data.farmerName.size() <= 120)) &&
         (!('village' in data) || (data.village is string && data.village.size() <= 120)) &&
+        (!('taluka' in data) || (data.taluka is string && data.taluka.size() <= 120)) &&
         data.district is string && data.district.size() >= 1 && data.district.size() <= 120 &&
         data.state is string && data.state.size() >= 1 && data.state.size() <= 120 &&
         (!('pinCode' in data) || (data.pinCode is string && data.pinCode.size() <= 12 && data.pinCode.matches('^(|[0-9]{6})$'))) &&
@@ -116,8 +130,9 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'requestId', 'organisationName', 'organisationType', 'contactName',
-          'contactEmail', 'researchPurpose', 'targetRegions',
-          'agreedToEthicsCharter', 'status', 'reviewedBy', 'createdAt', 'updatedAt'
+          'contactEmail', 'researchPurpose', 'requestedDataset', 'intendedUse',
+          'targetRegions', 'agreedToEthicsCharter', 'status',
+          'reviewedBy', 'approvedBySuperAdmin', 'createdAt', 'updatedAt'
         ]) &&
         data.requestId == requestId &&
         data.organisationName is string && data.organisationName.size() >= 2 && data.organisationName.size() <= 200 &&
@@ -125,40 +140,98 @@ service cloud.firestore {
         data.contactName is string && data.contactName.size() >= 2 && data.contactName.size() <= 120 &&
         data.contactEmail is string && data.contactEmail.size() >= 5 && data.contactEmail.size() <= 160 &&
         data.researchPurpose is string && data.researchPurpose.size() >= 10 && data.researchPurpose.size() <= 1500 &&
+        (!('requestedDataset' in data) || (data.requestedDataset is string && data.requestedDataset.size() <= 200)) &&
+        (!('intendedUse' in data) || (data.intendedUse is string && data.intendedUse.size() <= 1000)) &&
         data.targetRegions is string && data.targetRegions.size() >= 2 && data.targetRegions.size() <= 300 &&
         data.agreedToEthicsCharter == true &&
-        data.status in ['pending', 'approved', 'rejected'] &&
+        data.status in ['pending', 'under_review', 'approved', 'rejected'] &&
         (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 160)) &&
+        (!('approvedBySuperAdmin' in data) || (data.approvedBySuperAdmin is string && data.approvedBySuperAdmin.size() <= 160)) &&
         data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidKnowledgeEntry(data, entryId) {
+      return data.keys().hasAll([
+          'entryId', 'title', 'sourceType', 'crop', 'region', 'summary',
+          'treatmentGuidance', 'status', 'aiGenerated', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'entryId', 'title', 'sourceType', 'crop', 'region', 'summary',
+          'treatmentGuidance', 'referenceUrl', 'status', 'aiGenerated',
+          'approvedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.entryId == entryId &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 240 &&
+        data.sourceType in ['ICAR', 'KVK', 'Agricultural University', 'CIBRC', 'AI Draft'] &&
+        data.crop is string && data.crop.size() >= 1 && data.crop.size() <= 120 &&
+        data.region is string && data.region.size() >= 1 && data.region.size() <= 160 &&
+        data.summary is string && data.summary.size() >= 10 && data.summary.size() <= 2000 &&
+        data.treatmentGuidance is string && data.treatmentGuidance.size() >= 10 && data.treatmentGuidance.size() <= 3000 &&
+        (!('referenceUrl' in data) || (data.referenceUrl is string && data.referenceUrl.size() <= 400)) &&
+        data.status in ['verified', 'under_review', 'outdated'] &&
+        data.aiGenerated is bool &&
+        (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 160)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminUser(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.uid == uid &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120)) &&
+        data.role in ['super_admin', 'research_admin', 'data_analyst', 'support_admin'] &&
+        data.active is bool &&
+        (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 160)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSystemSettings(data, settingId) {
+      return data.keys().hasAll([
+          'settingId', 'rateLimitPerMinute', 'maxUploadMb', 'allowDemoFallback',
+          'retentionDays', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'settingId', 'rateLimitPerMinute', 'maxUploadMb', 'allowDemoFallback',
+          'retentionDays', 'maintenanceBanner', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.settingId == settingId &&
+        data.rateLimitPerMinute is number && data.rateLimitPerMinute >= 5 && data.rateLimitPerMinute <= 200 &&
+        data.maxUploadMb is number && data.maxUploadMb >= 1 && data.maxUploadMb <= 15 &&
+        data.allowDemoFallback is bool &&
+        data.retentionDays is number && data.retentionDays >= 30 && data.retentionDays <= 3650 &&
+        (!('maintenanceBanner' in data) || (data.maintenanceBanner is string && data.maintenanceBanner.size() <= 400)) &&
+        data.updatedBy is string && data.updatedBy.size() >= 3 && data.updatedBy.size() <= 160 &&
         data.updatedAt is timestamp;
     }
 
     function isValidAuditLog(data, logId) {
       return data.keys().hasAll(['logId', 'action', 'actorEmail', 'targetId', 'createdAt']) &&
-        data.keys().hasOnly(['logId', 'action', 'actorEmail', 'targetId', 'details', 'createdAt']) &&
+        data.keys().hasOnly(['logId', 'action', 'actorEmail', 'actorRole', 'targetId', 'details', 'createdAt']) &&
         data.logId == logId &&
-        data.action in ['dataset_export', 'rd_request_approved', 'rd_request_rejected', 'consent_withdrawn', 'record_deleted', 'admin_added'] &&
+        data.action in [
+          'dataset_export', 'rd_request_approved', 'rd_request_rejected',
+          'rd_request_under_review', 'consent_withdrawn', 'record_deleted',
+          'admin_added', 'admin_updated', 'admin_deactivated',
+          'knowledge_created', 'knowledge_verified', 'knowledge_updated',
+          'settings_updated', 'admin_login'
+        ] &&
         data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160 &&
+        (!('actorRole' in data) || (data.actorRole is string && data.actorRole.size() <= 40)) &&
         data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
         (!('details' in data) || (data.details is string && data.details.size() <= 500)) &&
         data.createdAt is timestamp;
     }
 
-    function isValidAdminUser(data, uid) {
-      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']) &&
-        data.uid == uid &&
-        data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
-        data.role in ['admin', 'reviewer'] &&
-        data.createdAt is timestamp;
-    }
-
     // --- Collection Rules ---
 
-    // Layer A: Farmer Private Records
+    // Layer A: Farmer Private Records (Data Analysts blocked from Layer A PII)
     match /farmer_records/{recordId} {
       allow get: if isValidPrivateRecordId(recordId);
-      allow list: if isAdmin();
+      allow list: if hasAdminRole(['super_admin', 'research_admin', 'support_admin']);
       allow create: if isValidPrivateRecordId(recordId) &&
         isValidFarmerRecord(incoming(), recordId) &&
         incoming().createdAt == request.time &&
@@ -173,21 +246,21 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          isAdmin() ||
+          hasAdminRole(['super_admin', 'support_admin']) ||
           (
-            // Action: Farmer submits feedback / follow-up observation
+            incoming().receiptToken == existing().receiptToken &&
             incoming().diff(existing()).affectedKeys().hasOnly(['feedbackStatus', 'feedbackNotes', 'yieldObservation', 'updatedAt'])
           ) ||
           (
-            // Action: Farmer withdraws research consent and erases optional personal fields
+            incoming().receiptToken == existing().receiptToken &&
             incoming().consentWithdrawn == true &&
             incoming().consentResearchSharing == false &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'consentWithdrawn', 'consentResearchSharing', 'farmerName', 'village', 'pinCode', 'problemDescription', 'updatedAt'
+              'consentWithdrawn', 'consentResearchSharing', 'farmerName', 'village', 'taluka', 'pinCode', 'problemDescription', 'updatedAt'
             ])
           )
         );
-      allow delete: if isValidPrivateRecordId(recordId) && isAdmin();
+      allow delete: if isValidPrivateRecordId(recordId) && isSuperAdmin();
     }
 
     // Layer B: Anonymised Agricultural Research Dataset (PII-free)
@@ -204,56 +277,100 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          isAdmin() ||
+          hasAdminRole(['super_admin', 'research_admin']) ||
           (
             existing().outcomeStatus == 'pending' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['outcomeStatus', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(insightId) && isAdmin();
+      allow delete: if isValidId(insightId) && hasAdminRole(['super_admin', 'research_admin']);
     }
 
-    // R&D Partner Dataset Access Requests
+    // R&D Partner Dataset Access Requests (Super Admin required for final approval/rejection)
     match /rd_access_requests/{requestId} {
-      allow get: if isValidId(requestId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isValidId(requestId) && isActiveAdmin();
+      allow list: if isActiveAdmin();
       allow create: if isValidId(requestId) &&
         isValidRdAccessRequest(incoming(), requestId) &&
         incoming().status == 'pending' &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(requestId) &&
-        isAdmin() &&
         isValidRdAccessRequest(incoming(), requestId) &&
         incoming().requestId == existing().requestId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'updatedAt']);
-      allow delete: if isValidId(requestId) && isAdmin();
+        (
+          (
+            isSuperAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'approvedBySuperAdmin', 'updatedAt'])
+          ) ||
+          (
+            hasAdminRole(['research_admin']) &&
+            incoming().status == 'under_review' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(requestId) && isSuperAdmin();
     }
 
-    // Immutable Research Data Access & Governance Audit Logs
+    // Agricultural Knowledge Base (Verified sources publicly readable for AI grounding)
+    match /knowledge_base/{entryId} {
+      allow get: if isValidId(entryId) && (existing().status == 'verified' || isActiveAdmin());
+      allow list: if resource.data.status == 'verified' || isActiveAdmin();
+      allow create: if isValidId(entryId) &&
+        isValidKnowledgeEntry(incoming(), entryId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          hasAdminRole(['super_admin', 'research_admin']) ||
+          (hasAdminRole(['support_admin']) && incoming().status == 'under_review')
+        );
+      allow update: if isValidId(entryId) &&
+        isValidKnowledgeEntry(incoming(), entryId) &&
+        incoming().entryId == existing().entryId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        hasAdminRole(['super_admin', 'research_admin']);
+      allow delete: if isValidId(entryId) && isSuperAdmin();
+    }
+
+    // Administrator RBAC Registry (Users can read only their own doc to verify status; only Super Admin mutates)
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isActiveAdmin());
+      allow list: if isActiveAdmin();
+      allow create: if isValidId(uid) && isSuperAdmin() && isValidAdminUser(incoming(), uid) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(uid) && isSuperAdmin() && isValidAdminUser(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(uid) && isSuperAdmin() && request.auth.uid != uid;
+    }
+
+    // System Governance Settings
+    match /system_settings/{settingId} {
+      allow get: if isValidId(settingId) && isActiveAdmin();
+      allow list: if isActiveAdmin();
+      allow create, update: if isValidId(settingId) && isSuperAdmin() &&
+        isValidSystemSettings(incoming(), settingId) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Immutable Research Data & Governance Audit Logs
     match /audit_logs/{logId} {
-      allow get: if isValidId(logId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isValidId(logId) && isActiveAdmin();
+      allow list: if isActiveAdmin();
       allow create: if isValidId(logId) &&
         isValidAuditLog(incoming(), logId) &&
         incoming().createdAt == request.time &&
         (
-          isAdmin() ||
+          isActiveAdmin() ||
           incoming().action in ['consent_withdrawn', 'record_deleted']
         );
       allow update: if false;
       allow delete: if false;
-    }
-
-    // Platform Administrator RBAC Table
-    match /admins/{uid} {
-      allow get: if isValidId(uid) && isAdmin();
-      allow list: if isAdmin();
-      allow create: if isValidId(uid) && isAdmin() && isValidAdminUser(incoming(), uid) && incoming().createdAt == request.time;
-      allow update: if isValidId(uid) && isAdmin() && isValidAdminUser(incoming(), uid) && incoming().createdAt == existing().createdAt;
-      allow delete: if isValidId(uid) && isAdmin();
     }
   }
 }

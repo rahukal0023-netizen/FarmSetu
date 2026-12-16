@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { AlertTriangle, Compass, Loader2, Sprout } from 'lucide-react';
+import { INDIA_STATES_AND_UTS } from '../data/indiaLocations';
 import { TRANSLATIONS } from '../i18n/translations';
 import type { CropDiscoveryResult, SupportedLanguage } from '../types/farmsetu';
 
@@ -9,8 +10,8 @@ interface DiscoverNextCropSectionProps {
 
 export const DiscoverNextCropSection: React.FC<DiscoverNextCropSectionProps> = ({ language }) => {
   const t = TRANSLATIONS[language];
-  const [district, setDistrict] = useState('Satara');
   const [stateName, setStateName] = useState('Maharashtra');
+  const [district, setDistrict] = useState('Satara');
   const [soilType, setSoilType] = useState('Medium Black / Well-drained Loam');
   const [waterAvailability, setWaterAvailability] = useState<
     'rainfed' | 'limited_irrigation' | 'assured_irrigation' | 'drip_available'
@@ -21,6 +22,8 @@ export const DiscoverNextCropSection: React.FC<DiscoverNextCropSectionProps> = (
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<CropDiscoveryResult | null>(null);
+
+  const activeStateObj = INDIA_STATES_AND_UTS.find((s) => s.name === stateName) || INDIA_STATES_AND_UTS[0];
 
   const runDiscovery = async (demoMode: boolean) => {
     setErrorMsg(null);
@@ -56,7 +59,7 @@ export const DiscoverNextCropSection: React.FC<DiscoverNextCropSectionProps> = (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
           <div className="lg:col-span-7 space-y-6">
             <div className="space-y-2">
-              <p className="text-xs font-semibold text-[#166534]">03. Diversification & Value Addition</p>
+              <p className="text-xs font-semibold text-[#166534]">03. Diversification &amp; Value Addition</p>
               <h2 className="text-2xl sm:text-3xl font-bold text-[#18291E] text-balance">
                 {t.discoverSectionTitle}
               </h2>
@@ -66,22 +69,36 @@ export const DiscoverNextCropSection: React.FC<DiscoverNextCropSectionProps> = (
             <div className="bg-white border border-[#DCE2D7] rounded-2xl p-5 sm:p-6 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-[#3B4C40] mb-1">District</label>
-                  <input
-                    type="text"
+                  <label className="block text-xs font-semibold text-[#3B4C40] mb-1">{t.stateLabel}</label>
+                  <select
+                    value={stateName}
+                    onChange={(e) => {
+                      setStateName(e.target.value);
+                      const found = INDIA_STATES_AND_UTS.find((s) => s.name === e.target.value);
+                      if (found?.districts[0]) setDistrict(found.districts[0]);
+                    }}
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-sm"
+                  >
+                    {INDIA_STATES_AND_UTS.map((s) => (
+                      <option key={s.name} value={s.name}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#3B4C40] mb-1">{t.districtLabel}</label>
+                  <select
                     value={district}
                     onChange={(e) => setDistrict(e.target.value)}
                     className="w-full min-h-[42px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#3B4C40] mb-1">State</label>
-                  <input
-                    type="text"
-                    value={stateName}
-                    onChange={(e) => setStateName(e.target.value)}
-                    className="w-full min-h-[42px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-sm"
-                  />
+                  >
+                    {activeStateObj.districts.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-[#3B4C40] mb-1">Soil Type</label>
@@ -146,7 +163,7 @@ export const DiscoverNextCropSection: React.FC<DiscoverNextCropSectionProps> = (
                   className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#166534] text-white text-sm font-semibold hover:bg-[#14532D] disabled:opacity-60 transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Compass className="w-4 h-4" />}
-                  <span>Discover Suitable Opportunities</span>
+                  <span>{t.discoverBtn}</span>
                 </button>
                 <button
                   type="button"
@@ -154,7 +171,7 @@ export const DiscoverNextCropSection: React.FC<DiscoverNextCropSectionProps> = (
                   onClick={() => runDiscovery(true)}
                   className="min-h-[46px] px-5 py-2.5 rounded-xl border border-[#CED6C8] bg-white text-sm font-medium text-[#3B4C40] hover:bg-[#F2F4EF] transition-colors cursor-pointer"
                 >
-                  View Sample Regional Matrix
+                  {t.sampleMatrixBtn}
                 </button>
               </div>
             </div>
