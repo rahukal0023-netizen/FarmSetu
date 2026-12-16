@@ -1,0 +1,259 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Health check document for startup connectivity validation
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 10 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPrivateRecordId(id) {
+      return id is string && id.size() >= 24 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email == 'rahulkalkar2011@gmail.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidFarmerRecord(data, recordId) {
+      return data.keys().hasAll([
+          'recordId', 'receiptCode', 'receiptToken', 'district', 'state',
+          'language', 'consultationType', 'consentResearchSharing',
+          'consentWithdrawn', 'feedbackStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'recordId', 'receiptCode', 'receiptToken', 'farmerName', 'village',
+          'district', 'state', 'pinCode', 'language', 'consultationType',
+          'crop', 'problemDescription', 'diagnosisSummary', 'confidenceLevel',
+          'recommendedOption', 'consentResearchSharing', 'consentWithdrawn',
+          'researchInsightId', 'feedbackStatus', 'feedbackNotes',
+          'yieldObservation', 'createdAt', 'updatedAt'
+        ]) &&
+        data.recordId == recordId &&
+        data.receiptCode is string && data.receiptCode.size() >= 6 && data.receiptCode.size() <= 24 && data.receiptCode.matches('^[A-Z0-9\\-]+$') &&
+        data.receiptToken is string && data.receiptToken.size() >= 16 && data.receiptToken.size() <= 128 && data.receiptToken.matches('^[a-zA-Z0-9_\\-]+$') &&
+        (!('farmerName' in data) || (data.farmerName is string && data.farmerName.size() <= 120)) &&
+        (!('village' in data) || (data.village is string && data.village.size() <= 120)) &&
+        data.district is string && data.district.size() >= 1 && data.district.size() <= 120 &&
+        data.state is string && data.state.size() >= 1 && data.state.size() <= 120 &&
+        (!('pinCode' in data) || (data.pinCode is string && data.pinCode.size() <= 12 && data.pinCode.matches('^(|[0-9]{6})$'))) &&
+        data.language in ['en', 'hi', 'mr'] &&
+        data.consultationType in ['crop_diagnosis', 'soil_report', 'water_report', 'combined'] &&
+        (!('crop' in data) || (data.crop is string && data.crop.size() <= 120)) &&
+        (!('problemDescription' in data) || (data.problemDescription is string && data.problemDescription.size() <= 2000)) &&
+        (!('diagnosisSummary' in data) || (data.diagnosisSummary is string && data.diagnosisSummary.size() <= 3000)) &&
+        (!('confidenceLevel' in data) || data.confidenceLevel in ['high', 'moderate', 'low', 'insufficient_evidence']) &&
+        (!('recommendedOption' in data) || data.recommendedOption in ['solution_a', 'solution_b', 'expert_consult']) &&
+        data.consentResearchSharing is bool &&
+        data.consentWithdrawn is bool &&
+        (!('researchInsightId' in data) || (data.researchInsightId is string && data.researchInsightId.size() <= 128)) &&
+        data.feedbackStatus in ['none', 'implemented', 'partially_implemented', 'unsuccessful', 'resolved', 'persists'] &&
+        (!('feedbackNotes' in data) || (data.feedbackNotes is string && data.feedbackNotes.size() <= 1000)) &&
+        (!('yieldObservation' in data) || (data.yieldObservation is string && data.yieldObservation.size() <= 500)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidResearchInsight(data, insightId) {
+      return data.keys().hasAll([
+          'insightId', 'district', 'state', 'crop', 'category', 'primaryIssue',
+          'confidenceLevel', 'recommendedSolution', 'outcomeStatus',
+          'isAnonymised', 'containsPii', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'insightId', 'district', 'state', 'crop', 'category', 'primaryIssue',
+          'confidenceLevel', 'recommendedSolution', 'soilStatus', 'waterStatus',
+          'outcomeStatus', 'isAnonymised', 'containsPii', 'createdAt', 'updatedAt'
+        ]) &&
+        data.insightId == insightId &&
+        data.district is string && data.district.size() >= 1 && data.district.size() <= 120 &&
+        data.state is string && data.state.size() >= 1 && data.state.size() <= 120 &&
+        data.crop is string && data.crop.size() >= 1 && data.crop.size() <= 120 &&
+        data.category in ['crop_disease', 'nutrient_deficiency', 'pest', 'soil_health', 'water_quality', 'climate_stress', 'other'] &&
+        data.primaryIssue is string && data.primaryIssue.size() >= 1 && data.primaryIssue.size() <= 240 &&
+        data.confidenceLevel in ['high', 'moderate', 'low', 'insufficient_evidence'] &&
+        data.recommendedSolution in ['solution_a', 'solution_b', 'expert_consult'] &&
+        (!('soilStatus' in data) || (data.soilStatus is string && data.soilStatus.size() <= 120)) &&
+        (!('waterStatus' in data) || (data.waterStatus is string && data.waterStatus.size() <= 120)) &&
+        data.outcomeStatus in ['pending', 'implemented', 'partially_implemented', 'unsuccessful', 'resolved', 'persists'] &&
+        data.isAnonymised == true &&
+        data.containsPii == false &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRdAccessRequest(data, requestId) {
+      return data.keys().hasAll([
+          'requestId', 'organisationName', 'organisationType', 'contactName',
+          'contactEmail', 'researchPurpose', 'targetRegions',
+          'agreedToEthicsCharter', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'requestId', 'organisationName', 'organisationType', 'contactName',
+          'contactEmail', 'researchPurpose', 'targetRegions',
+          'agreedToEthicsCharter', 'status', 'reviewedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.requestId == requestId &&
+        data.organisationName is string && data.organisationName.size() >= 2 && data.organisationName.size() <= 200 &&
+        data.organisationType in ['ICAR', 'Agricultural University', 'KVK', 'Government Dept', 'Research Org', 'AgTech', 'Non-Profit'] &&
+        data.contactName is string && data.contactName.size() >= 2 && data.contactName.size() <= 120 &&
+        data.contactEmail is string && data.contactEmail.size() >= 5 && data.contactEmail.size() <= 160 &&
+        data.researchPurpose is string && data.researchPurpose.size() >= 10 && data.researchPurpose.size() <= 1500 &&
+        data.targetRegions is string && data.targetRegions.size() >= 2 && data.targetRegions.size() <= 300 &&
+        data.agreedToEthicsCharter == true &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 160)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data, logId) {
+      return data.keys().hasAll(['logId', 'action', 'actorEmail', 'targetId', 'createdAt']) &&
+        data.keys().hasOnly(['logId', 'action', 'actorEmail', 'targetId', 'details', 'createdAt']) &&
+        data.logId == logId &&
+        data.action in ['dataset_export', 'rd_request_approved', 'rd_request_rejected', 'consent_withdrawn', 'record_deleted', 'admin_added'] &&
+        data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        (!('details' in data) || (data.details is string && data.details.size() <= 500)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminUser(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']) &&
+        data.uid == uid &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 160 &&
+        data.role in ['admin', 'reviewer'] &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Layer A: Farmer Private Records
+    match /farmer_records/{recordId} {
+      allow get: if isValidPrivateRecordId(recordId);
+      allow list: if isAdmin();
+      allow create: if isValidPrivateRecordId(recordId) &&
+        isValidFarmerRecord(incoming(), recordId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().consentWithdrawn == false &&
+        incoming().feedbackStatus == 'none';
+      allow update: if isValidPrivateRecordId(recordId) &&
+        isValidFarmerRecord(incoming(), recordId) &&
+        incoming().recordId == existing().recordId &&
+        incoming().receiptCode == existing().receiptCode &&
+        incoming().receiptToken == existing().receiptToken &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            // Action: Farmer submits feedback / follow-up observation
+            incoming().diff(existing()).affectedKeys().hasOnly(['feedbackStatus', 'feedbackNotes', 'yieldObservation', 'updatedAt'])
+          ) ||
+          (
+            // Action: Farmer withdraws research consent and erases optional personal fields
+            incoming().consentWithdrawn == true &&
+            incoming().consentResearchSharing == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'consentWithdrawn', 'consentResearchSharing', 'farmerName', 'village', 'pinCode', 'problemDescription', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidPrivateRecordId(recordId) && isAdmin();
+    }
+
+    // Layer B: Anonymised Agricultural Research Dataset (PII-free)
+    match /research_insights/{insightId} {
+      allow get: if isValidId(insightId) && existing().isAnonymised == true && existing().containsPii == false;
+      allow list: if resource.data.isAnonymised == true && resource.data.containsPii == false;
+      allow create: if isValidId(insightId) &&
+        isValidResearchInsight(incoming(), insightId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(insightId) &&
+        isValidResearchInsight(incoming(), insightId) &&
+        incoming().insightId == existing().insightId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().outcomeStatus == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['outcomeStatus', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(insightId) && isAdmin();
+    }
+
+    // R&D Partner Dataset Access Requests
+    match /rd_access_requests/{requestId} {
+      allow get: if isValidId(requestId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(requestId) &&
+        isValidRdAccessRequest(incoming(), requestId) &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId) &&
+        isAdmin() &&
+        isValidRdAccessRequest(incoming(), requestId) &&
+        incoming().requestId == existing().requestId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'updatedAt']);
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // Immutable Research Data Access & Governance Audit Logs
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId) &&
+        isValidAuditLog(incoming(), logId) &&
+        incoming().createdAt == request.time &&
+        (
+          isAdmin() ||
+          incoming().action in ['consent_withdrawn', 'record_deleted']
+        );
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // Platform Administrator RBAC Table
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isAdmin() && isValidAdminUser(incoming(), uid) && incoming().createdAt == request.time;
+      allow update: if isValidId(uid) && isAdmin() && isValidAdminUser(incoming(), uid) && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+  }
+}

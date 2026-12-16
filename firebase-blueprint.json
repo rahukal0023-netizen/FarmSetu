@@ -1,0 +1,165 @@
+{
+  "entities": {
+    "FarmerRecord": {
+      "title": "FarmerRecord",
+      "description": "Private farmer consultation record (Layer A) storing optional name, location, uploaded report metadata, AI diagnosis, and farmer feedback. Accessible only by receipt token or administrator.",
+      "type": "object",
+      "properties": {
+        "recordId": { "type": "string", "minLength": 20, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiptCode": { "type": "string", "minLength": 6, "maxLength": 24, "pattern": "^[A-Z0-9\\-]+$" },
+        "receiptToken": { "type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "farmerName": { "type": "string", "maxLength": 120 },
+        "village": { "type": "string", "maxLength": 120 },
+        "district": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "state": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "pinCode": { "type": "string", "maxLength": 12, "pattern": "^(|[0-9]{6})$" },
+        "language": { "type": "string", "enum": ["en", "hi", "mr"] },
+        "consultationType": { "type": "string", "enum": ["crop_diagnosis", "soil_report", "water_report", "combined"] },
+        "crop": { "type": "string", "maxLength": 120 },
+        "problemDescription": { "type": "string", "maxLength": 2000 },
+        "diagnosisSummary": { "type": "string", "maxLength": 3000 },
+        "confidenceLevel": { "type": "string", "enum": ["high", "moderate", "low", "insufficient_evidence"] },
+        "recommendedOption": { "type": "string", "enum": ["solution_a", "solution_b", "expert_consult"] },
+        "consentResearchSharing": { "type": "boolean" },
+        "consentWithdrawn": { "type": "boolean" },
+        "researchInsightId": { "type": "string", "maxLength": 128 },
+        "feedbackStatus": { "type": "string", "enum": ["none", "implemented", "partially_implemented", "unsuccessful", "resolved", "persists"] },
+        "feedbackNotes": { "type": "string", "maxLength": 1000 },
+        "yieldObservation": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "recordId",
+        "receiptCode",
+        "receiptToken",
+        "district",
+        "state",
+        "language",
+        "consultationType",
+        "consentResearchSharing",
+        "consentWithdrawn",
+        "feedbackStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ResearchInsight": {
+      "title": "ResearchInsight",
+      "description": "Anonymised agricultural research record (Layer B) created only with explicit farmer consent. Strictly stripped of farmer name, village, and PIN code.",
+      "type": "object",
+      "properties": {
+        "insightId": { "type": "string", "minLength": 10, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "district": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "state": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "crop": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["crop_disease", "nutrient_deficiency", "pest", "soil_health", "water_quality", "climate_stress", "other"] },
+        "primaryIssue": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "confidenceLevel": { "type": "string", "enum": ["high", "moderate", "low", "insufficient_evidence"] },
+        "recommendedSolution": { "type": "string", "enum": ["solution_a", "solution_b", "expert_consult"] },
+        "soilStatus": { "type": "string", "maxLength": 120 },
+        "waterStatus": { "type": "string", "maxLength": 120 },
+        "outcomeStatus": { "type": "string", "enum": ["pending", "implemented", "partially_implemented", "unsuccessful", "resolved", "persists"] },
+        "isAnonymised": { "type": "boolean" },
+        "containsPii": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "insightId",
+        "district",
+        "state",
+        "crop",
+        "category",
+        "primaryIssue",
+        "confidenceLevel",
+        "recommendedSolution",
+        "outcomeStatus",
+        "isAnonymised",
+        "containsPii",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RdAccessRequest": {
+      "title": "RdAccessRequest",
+      "description": "Institutional request from ICAR, agricultural universities, KVKs, or research organisations for approved anonymised dataset access.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "minLength": 10, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organisationName": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "organisationType": { "type": "string", "enum": ["ICAR", "Agricultural University", "KVK", "Government Dept", "Research Org", "AgTech", "Non-Profit"] },
+        "contactName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "contactEmail": { "type": "string", "minLength": 5, "maxLength": 160 },
+        "researchPurpose": { "type": "string", "minLength": 10, "maxLength": 1500 },
+        "targetRegions": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "agreedToEthicsCharter": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requestId",
+        "organisationName",
+        "organisationType",
+        "contactName",
+        "contactEmail",
+        "researchPurpose",
+        "targetRegions",
+        "agreedToEthicsCharter",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable audit log tracking research-data exports, consent withdrawals, and admin reviews.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "minLength": 10, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "enum": ["dataset_export", "rd_request_approved", "rd_request_rejected", "consent_withdrawn", "record_deleted", "admin_added"] },
+        "actorEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "action", "actorEmail", "targetId", "createdAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorised FarmSetu platform administrator record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 5, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 5, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin", "reviewer"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/farmer_records/{recordId}": {
+      "schema": { "$ref": "#/entities/FarmerRecord" },
+      "description": "Layer A private farmer consultation records."
+    },
+    "/research_insights/{insightId}": {
+      "schema": { "$ref": "#/entities/ResearchInsight" },
+      "description": "Layer B anonymised agricultural research dataset (PII-free)."
+    },
+    "/rd_access_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/RdAccessRequest" },
+      "description": "R&D partner dataset access requests requiring admin approval."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit log of research data access and governance actions."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Platform administrator RBAC records."
+    }
+  }
+}
