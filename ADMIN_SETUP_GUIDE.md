@@ -60,34 +60,31 @@ The project is wired to Firebase via `/firebase-applet-config.json`:
 
 ## 5. Firestore Security Rules (`/firestore.rules`)
 - Default deny (`match /{document=**} { allow read, write: if false; }`).
-- Zero hardcoded emails or client-trusted claims; RBAC strictly validates `exists(/admins/$(request.auth.uid))`, `active == true`, and `role`.
-- `data_analyst` is explicitly excluded from `farmer_records` `list`/`update`/`delete`.
-- Farmers can only retrieve or update their own private record using an unguessable 26-char `recordId` + `receiptToken` for feedback or consent withdrawal/PII erasure.
-- `rd_access_requests` final `approved`/`rejected` status transitions require `super_admin`.
+- Zero hardcoded emails or client-trusted claims; RBAC strictly validates `exists(/admins/$(request.auth.uid))`, `active == true`, and `role == 'super_admin'` for launch governance.
+- Deferred secondary roles (`research_admin`, `data_analyst`, `support_admin`) are denied active access until explicitly enabled post-launch.
+- Farmers can only retrieve or update their own private record using an unguessable 26-char `recordId` + `receiptToken` for one-time feedback or consent withdrawal/PII erasure, and cannot mutate records or forge `consent_withdrawn` audit logs once consent is withdrawn.
+- `rd_access_requests` public submissions are disabled (`allow create: if false`).
 - Validated with `npx eslint firestore.rules` and deployed via Firebase `DeployRules`.
 
 ---
 
 ## 6. Firebase Storage Security Rules (`/storage.rules`)
 - Default deny on all paths.
-- `/knowledge_publications/{fileName}`: Public `get` (`list: false`), write up to 10 MB (PDF/JPG/PNG) restricted to active `super_admin` or `research_admin`.
-- `/farmer_uploads/{recordId}/{fileName}`: Single-object `get`/`create` only with unguessable `>= 24` char `recordId`, 5 MB max (`image/jpeg|png|webp` or `application/pdf`), `list: false`, delete restricted to `super_admin`.
+- `/knowledge_publications/{fileName}`: Public `get` (`list: false`), write up to 10 MB (PDF/JPG/PNG) restricted to active `super_admin`.
+- `/farmer_uploads/{recordId}/{fileName}`: Single-object `get`/`create` only with unguessable `>= 24` char `recordId`, 5 MB max (`image/jpeg|png|webp` or `application/pdf`), `list: false`, delete restricted to active `super_admin`.
 
 ---
 
-## 7. Role-Permission Matrix
-| Capability | Super Admin | Research Admin | Data Analyst | Support Admin |
-|---|---|---|---|---|
-| Overview & AI Usage Telemetry | Full | Full | Full | Full |
-| View Farmer Records (Layer A PII) | Full (incl. delete) | Read | **Blocked** | Read & support notes |
-| Filter & Export Layer B Research CSV | Full | Full | Full | Read-only (no CSV export) |
-| Curate/Delete Layer B Insights | Yes | Yes | No | No |
-| Add/Verify ICAR & KVK Knowledge | Full (incl. delete) | Add / Edit / Verify | Read-only | Submit `under_review` drafts |
-| Generate AI Knowledge Drafts | Yes | Yes | No | No |
-| Review R&D Partner Requests | Mark review + **Final Approve/Reject** | Mark `under_review` only | Read-only | Read-only |
-| Manage Admins & Deactivate Accounts | **Yes** | Read-only | Read-only | Read-only |
-| Edit System Settings (`global_config`) | **Yes** | Read-only | Read-only | Read-only |
-| View Immutable Audit Logs | Read | Read | Read | Read |
+## 7. Launch Role Policy (Single-Super-Admin Architecture)
+| Capability | Super Admin (`super_admin`) | Deferred Roles (`research_admin`, `data_analyst`, `support_admin`) |
+|---|---|---|
+| Overview & AI Usage Telemetry | Full | **Disabled at launch (`HTTP 403` / Rules Deny)** |
+| View Farmer Records (Layer A PII) | Full (incl. delete) | **Disabled at launch** |
+| Cohort-Aggregated (`k >= 10`) CSV Export | Full (small cohorts &lt; 10 suppressed) | **Disabled at launch** |
+| Curate/Delete Layer B Insights | Full | **Disabled at launch** |
+| Add/Verify ICAR & KVK Knowledge & Blogs | Full | **Disabled at launch** |
+| Manage Admins & System Settings | Full (`super_admin` provisioning only) | **Disabled at launch** |
+| View Immutable Audit Logs | Read | **Disabled at launch** |
 
 ---
 
@@ -101,18 +98,16 @@ The project is wired to Firebase via `/firebase-applet-config.json`:
 ---
 
 ## 9. Admin Login & Password Recovery Instructions
-- **Login:** Open `/admin`, enter your provisioned Administrator Email and Password, and click **Sign In to Admin Portal**. The frontend acquires a Firebase ID token and verifies active role membership against `/api/admin/session`.
+- **Login:** Open `/admin`, enter your provisioned Super Admin Email and Password, and click **Sign In to Admin Portal**. The frontend acquires a Firebase ID token and verifies active `super_admin` membership against `/api/admin/session`.
 - **Password Recovery:** On `/admin`, click **Forgot / Reset Password**, enter your administrator email, and submit. Firebase Authentication dispatches a secure password reset email.
-- **Account Compromise / Offboarding:** A Super Admin opens `/admin -> Administrators` and clicks **Deactivate** (`active: false`), which immediately blocks both Firestore access and all `/api/admin/*` API endpoints.
+- **Account Compromise / Offboarding:** Open `/admin -> Administrators` and click **Deactivate** (`active: false`), which immediately blocks both Firestore access and all `/api/admin/*` API endpoints.
 
 ---
 
 ## 10. Security Testing Checklist
-- [ ] **Unauthenticated API check:** `GET /api/admin/session` and `POST /api/admin/export-research-csv` without Bearer token return `HTTP 401`.
-- [ ] **Non-admin Firebase user check:** A regular Firebase Auth user with no `/admins/{uid}` document receives `HTTP 403` and is signed out.
-- [ ] **Deactivated admin check:** Setting `active: false` on `/admins/{uid}` immediately returns `HTTP 403` and denies Firestore reads/writes.
-- [ ] **Data Analyst PII isolation:** Signing in as `data_analyst` blocks listing `farmer_records` in Firestore Rules and shows the Layer A privacy boundary in `/admin`.
-- [ ] **R&D Approval Escalation check:** `research_admin` attempting to write `status: 'approved'` to `rd_access_requests` is rejected by `firestore.rules`.
-- [ ] **Research Export Consent check:** `POST /api/admin/export-research-csv` queries only `isAnonymised == true && containsPii == false` and writes an immutable `dataset_export` record to `audit_logs`.
-- [ ] **Public homepage isolation:** Inspecting `/` confirms zero admin links, zero admin UI elements, and `/api/health` exposes zero admin usage or secret metadata.
-- [ ] **Rules lint:** `npx eslint firestore.rules` exits with `0`.
+- [x] **Unauthenticated API check:** `GET /api/admin/session`, `GET /api/admin/telemetry`, `POST /api/admin/export-research-csv`, and `POST /api/admin/knowledge-ai-draft` without Bearer token return `HTTP 401`.
+- [x] **Deferred Role Lock:** Secondary roles (`research_admin`, `data_analyst`, `support_admin`) receive `HTTP 403` from `/api/admin/*` and are denied in `firestore.rules` & `storage.rules`.
+- [x] **Research Export Consent & Cohort Check (`k >= 10`):** `POST /api/admin/export-research-csv` excludes `consentWithdrawn == true`, aggregates by cohort, suppresses groups with `< 10` records and small remainder counts, and logs `dataset_export`.
+- [x] **Public homepage isolation:** Inspecting `/` confirms zero admin links, zero admin UI elements, and `/api/health` exposes zero admin secrets or usage telemetry.
+- [x] **Rules lint:** `npx eslint firestore.rules` exits with `0`.
+

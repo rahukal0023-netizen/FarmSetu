@@ -1,3 +1,6 @@
+import solarDripImg from '../assets/images/smart_solar_drip_1797398213354.jpg';
+import vermicompostImg from '../assets/images/smart_vermicompost_soil_1797398213103.jpg';
+
 export interface SmartFarmingIdea {
   id: string;
   title: string;
@@ -25,7 +28,7 @@ export const SMART_FARMING_IDEAS: SmartFarmingIdea[] = [
     title: 'Solar-Powered Portable Micro-Drip Kit',
     category: 'Irrigation & Solar',
     smallholderPriority: 'Medium Investment',
-    imageUrl: '/src/assets/images/smart_solar_drip_1797398213354.jpg',
+    imageUrl: solarDripImg,
     summary:
       'A 100W–300W solar panel paired with a 12V DC submersible pump and gravity tank feeding low-pressure drip lines for 0.5–1 acre vegetable or horticulture plots.',
     estimatedInvestmentInr: 'INR 14,000 - 24,000 (without subsidy; 55–80% state micro-irrigation subsidy often applicable)',
@@ -48,7 +51,7 @@ export const SMART_FARMING_IDEAS: SmartFarmingIdea[] = [
     title: 'HDPE Vermicompost & Crop-Waste Recycling Bed',
     category: 'Soil & Waste Recycling',
     smallholderPriority: 'High Priority (< INR 5,000)',
-    imageUrl: '/src/assets/images/smart_vermicompost_soil_1797398213103.jpg',
+    imageUrl: vermicompostImg,
     summary:
       'Low-cost portable HDPE vermicompost beds (12x4x2 ft) turning farm weeds, soybean straw, and cattle dung into nutrient-rich humus and vermiwash in 55–65 days.',
     estimatedInvestmentInr: 'INR 2,200 - 4,000 per bed (HDPE sheet/bed + Eisenia fetida earthworms)',

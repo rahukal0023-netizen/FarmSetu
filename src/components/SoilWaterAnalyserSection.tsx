@@ -70,8 +70,8 @@ export const SoilWaterAnalyserSection: React.FC<SoilWaterAnalyserSectionProps> =
     setErrorMsg(null);
     const f = e.target.files?.[0];
     if (!f) return;
-    if (f.size > 5 * 1024 * 1024) {
-      setErrorMsg('Report file exceeds 5 MB limit.');
+    if (f.size > 10 * 1024 * 1024) {
+      setErrorMsg('Report file exceeds 10 MB limit.');
       return;
     }
     const reader = new FileReader();
@@ -152,7 +152,7 @@ export const SoilWaterAnalyserSection: React.FC<SoilWaterAnalyserSectionProps> =
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div className="max-w-3xl space-y-2">
-            <p className="text-xs font-semibold text-[#166534]">02. ICAR Reference Lab Interpreter</p>
+            <p className="text-xs font-semibold text-[#166534]">05. Soil and Water Guidance</p>
             <h2 className="text-2xl sm:text-3xl font-bold text-[#18291E] text-balance">
               {t.reportsSectionTitle}
             </h2>
@@ -206,7 +206,7 @@ export const SoilWaterAnalyserSection: React.FC<SoilWaterAnalyserSectionProps> =
                   Upload {reportType === 'soil' ? 'Soil Health Card / Soil' : 'Irrigation Water'} Lab Report
                 </p>
                 <p className="text-xs text-[#4E5D52]">
-                  Supports PDF, JPG, PNG up to 5 MB. AI extracts only values printed on your report.
+                  Supports PDF, JPG, PNG up to 10 MB. AI extracts only values printed on your report.
                 </p>
               </div>
 
@@ -290,16 +290,17 @@ export const SoilWaterAnalyserSection: React.FC<SoilWaterAnalyserSectionProps> =
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 text-xs text-[#4E5D52]">
+          <div className="flex items-start gap-2.5 text-xs text-[#4E5D52]">
             <input
               id="report-consent"
               type="checkbox"
               checked={consentResearch}
               onChange={(e) => setConsentResearch(e.target.checked)}
-              className="w-4 h-4 accent-[#166534] cursor-pointer"
+              className="mt-0.5 w-4 h-4 accent-[#166534] cursor-pointer shrink-0"
             />
-            <label htmlFor="report-consent" className="cursor-pointer">
-              Optional: Share anonymised {reportType} deficiency summary (no name/village) for regional research
+            <label htmlFor="report-consent" className="cursor-pointer space-y-0.5">
+              <span className="block font-semibold text-[#18291E]">{t.consentTitle}</span>
+              <span className="block text-[#4E5D52]">{t.consentBody}</span>
             </label>
           </div>
 

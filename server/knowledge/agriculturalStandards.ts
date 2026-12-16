@@ -1,5 +1,6 @@
 import { INDIA_STATE_COORDS } from './indiaStates.ts';
 import type {
+  AskAssistantResult,
   CropDiagnosisResult,
   CropDiscoveryResult,
   ReportAnalysisResult,
@@ -545,3 +546,195 @@ export function getDemoCropDiscoveryResult(
       : 'FarmSetu never guarantees market prices or profits. Start on a small trial plot (0.25–0.5 acre), verify buyer contracts, and consult your nearest KVK or FPO before shifting major acreage.',
   };
 }
+
+export function getDemoAskAssistantResult(
+  lang: SupportedLanguage,
+  district: string,
+  state: string,
+  crop?: string
+): AskAssistantResult {
+  const isMr = lang === 'mr';
+  const isHi = lang === 'hi';
+  const cropLabel =
+    crop?.trim() ||
+    (isMr ? 'कापूस / सोयाबीन' : isHi ? 'कपास / सोयाबीन' : 'Cotton / Soybean');
+
+  return {
+    success: true,
+    analysisMode: 'demo_sample',
+    modelUsed: 'Demonstration Sample (ICAR Field Advisory)',
+    cropIdentified: cropLabel,
+    answerSummary: isMr
+      ? `${district}, ${state} मधील ${cropLabel} पिकातील पानांचे पिवळेपणा व कीड-रोग व्यवस्थापनासाठी दोन व्यावहारिक पर्याय दिले आहेत.`
+      : isHi
+      ? `${district}, ${state} में ${cropLabel} फसल में पत्तियों के पीलेपन और कीट-रोग प्रबंधन के लिए दो व्यावहारिक विकल्प दिए गए हैं।`
+      : `Here are two practical, field-tested pathways for managing crop stress and pest/nutrient issues in ${cropLabel} across ${district}, ${state}.`,
+    likelyCauses: [
+      {
+        cause: isMr
+          ? 'सेंद्रिय कर्ब व सूक्ष्म अन्नद्रव्य कमतरता (झिंक / मॅग्नेशियम)'
+          : isHi
+          ? 'जैविक कार्बन और सूक्ष्म पोषक तत्वों (जिंक / मैग्नीशियम) की कमी'
+          : 'Soil micronutrient imbalance (Nitrogen/Zinc/Magnesium) or low organic carbon',
+        likelihood: 'likely',
+        reason: isMr
+          ? 'सुरुवातीच्या वाढीच्या काळात पानांचा फिकट रंग बहुधा पोषक कमतरता किंवा मुळांच्या ताणामुळे दिसतो.'
+          : isHi
+          ? 'प्रारंभिक बढ़वार में पत्तियों का हल्का रंग अक्सर पोषक कमी या जड़ों के तनाव से होता है।'
+          : 'Pale lower foliage during early growth commonly reflects root-zone nutrient limitation or excess moisture.',
+      },
+      {
+        cause: isMr
+          ? 'रस शोषण करणारे कीटक (मावा, तुडतुडे, पांढरी माशी)'
+          : isHi
+          ? 'रस चूसने वाले कीट (माहू, तेला, सफेद मक्खी)'
+          : 'Sucking pest buildup (jassids/aphids/whitefly) on leaf undersides',
+        likelihood: 'possible',
+        reason: isMr
+          ? 'कोरड्या व उष्ण हवामानात पानांच्या खालच्या बाजूने रस शोषक किडींचा प्रादुर्भाव वाढतो.'
+          : isHi
+          ? 'गर्म और शुष्क मौसम में पत्तियों के नीचे रस चूसने वाले कीट तेजी से बढ़ते हैं।'
+          : 'Warm humid spells favour sap-sucking insects beneath leaves.',
+      },
+    ],
+    uncertaintyDisclosure: isMr
+      ? 'मजकूर प्रश्नावरून रोगाची १००% प्रयोगशाळा निश्चिती होऊ शकत नाही. स्पष्ट छायाचित्र किंवा जवळच्या KVK तज्ज्ञांची तपासणी आवश्यक आहे.'
+      : isHi
+      ? 'केवल लिखित विवरण से रोग की 100% प्रयोगशाला पुष्टि नहीं की जा सकती। स्पष्ट फोटो या निकटतम KVK विशेषज्ञ जांच आवश्यक है।'
+      : 'Text questions alone cannot replace physical field scouting or KVK lab testing. Treat these as safe initial hypotheses until inspected in the field.',
+    optionA: {
+      label: 'Solution A',
+      category: isMr ? 'सेंद्रिय व कमी खर्चाचा पर्याय' : isHi ? 'जैविक एवं कम लागत विकल्प' : 'Organic & Low-Cost Practice',
+      title: isMr
+        ? 'पालापाचोळा आच्छादन, पिवळे चिकट सापळे व निंबोळी अर्क निरीक्षणाधारित वापर'
+        : isHi
+        ? 'पलवार (मल्चिंग), पीले चिपचिपे ट्रैप व नीम-आधारित समेकित देखभाल'
+        : 'Residue Mulching, Yellow Sticky Traps & Neem-Based Preventive Care',
+      whatToDo: isMr
+        ? 'शेतात पिकांच्या अवशेषांचे आच्छादन करा, एकरी ६-८ पिवळे चिकट सापळे लावा आणि कुजलेले गांडूळखत मुळांभोवती द्या.'
+        : isHi
+        ? 'खेत में फसल अवशेष की मल्चिंग करें, 6-8 पीले चिपचिपे ट्रैप प्रति एकड़ लगाएं और सड़ी केंचुआ खाद जड़ों के पास दें।'
+        : 'Apply dry crop-residue mulch between rows, place 6–8 yellow sticky traps per acre for pest scouting, and enrich root zones with well-decomposed vermicompost.',
+      whyItWorks: isMr
+        ? 'ओलावा टिकून राहतो, जमिनीचे तापमान नियंत्रित राहते आणि कीड प्रादुर्भावाचे लवकर निदान होते.'
+        : isHi
+        ? 'मिट्टी की नमी और तापमान संतुलित रहता है तथा कीटों की शुरुआती पहचान आसान होती है।'
+        : 'Conserves soil moisture, cools root zones, and enables early pest detection without chemical expense.',
+      implementationSteps: isMr
+        ? [
+            '१० झाडांच्या पानांची खालची बाजू सकाळी तपासा.',
+            'एकरी ६-८ पिवळे चिकट सापळे पिकाच्या उंचीच्या वर लावा.',
+            'मुळांभोवती कुजलेले शेणखत किंवा गांडूळखत मिसळा.',
+          ]
+        : isHi
+        ? [
+            'सुबह के समय 10 पौधों की निचली पत्तियों की जांच करें।',
+            'फसल की ऊंचाई से थोड़ा ऊपर 6-8 पीले चिपचिपे ट्रैप प्रति एकड़ लगाएं।',
+            'जड़ों के पास सड़ी गोबर खाद या वर्मीकम्पोस्ट मिलाएं।',
+          ]
+        : [
+            'Scout undersides of 10 random plants early morning.',
+            'Install 6–8 yellow sticky traps per acre just above canopy height.',
+            'Top-dress well-decomposed compost or vermicompost near the root zone.',
+          ],
+      estimatedCostInr: 'INR 400 - 900 per acre',
+      requiredMaterials: ['Yellow sticky traps', 'Crop residue mulch', 'Well-decomposed vermicompost / FYM'],
+      expectedBenefits: isMr
+        ? 'जमिनीची ओलावा धरून ठेवण्याची क्षमता सुधारते व किडींवर वेळेवर नियंत्रण मिळते.'
+        : isHi
+        ? 'मिट्टी की नमी सुरक्षित रहती है और शुरुआती कीट दबाव कम होता है।'
+        : 'Improves moisture retention and catches pest surges before economic damage.',
+      timeRequired: '1–2 days',
+      potentialRisks: isMr
+        ? 'तीव्र बुरशीजन्य रोगामध्ये केवळ या उपायांवर अवलंबून राहू नका.'
+        : isHi
+        ? 'गंभीर फफूंद रोग या भारी कीट प्रकोप में अकेले यह पर्याप्त नहीं होगा।'
+        : 'Not sufficient on its own if pest numbers exceed Economic Threshold Level (ETL).',
+      localAvailability: `Available at FPOs and KVK centres in ${district}, ${state}.`,
+      references: ['ICAR National Centre for Integrated Pest Management (NCIPM)'],
+    },
+    optionB: {
+      label: 'Solution B',
+      category: isMr ? 'शास्त्रीय माती परीक्षण व KVK मार्गदर्शित उपाय' : isHi ? 'वैज्ञानिक मिट्टी जांच एवं KVK निर्देशित विकल्प' : 'Scientific & KVK-Guided Action',
+      title: isMr
+        ? 'माती परीक्षण अहवालानुसार सूक्ष्म अन्नद्रव्य पुरवठा व ETL आधारित उपाययोजना'
+        : isHi
+        ? 'मिट्टी स्वास्थ्य कार्ड आधारित पोषक प्रबंधन व ETL आधारित नियंत्रण'
+        : 'Soil Health Card Guided Nutrition & ETL-Based KVK Advisory',
+      whatToDo: isMr
+        ? 'जवळच्या केव्हीकेमध्ये माती व पानांची तपासणी करून शिफारस केलेले सूक्ष्म अन्नद्रव्ये किंवा CIBRC मंजूर औषध वापरा.'
+        : isHi
+        ? 'निकटतम KVK में मिट्टी व पत्ती की जांच कराकर अनुमोदित सूक्ष्म पोषक तत्व या CIBRC प्रमाणित उपाय अपनाएं।'
+        : 'Submit soil and affected plant samples to your district KVK so exact nutrient gaps or CIBRC-approved label interventions are applied only when ETL is crossed.',
+      whyItWorks: isMr
+        ? 'अनावश्यक फवारणी व खत खर्च वाचतो आणि नेमक्या समस्येवर शास्त्रीय उपचार होतो.'
+        : isHi
+        ? 'अनावश्यक छिड़काव और खाद खर्च बचता है तथा सटीक वैज्ञानिक समाधान मिलता है।'
+        : 'Prevents blind spraying and targets verified soil or pest constraints.',
+      implementationSteps: isMr
+        ? [
+            'प्रभावित ३-४ पाने व मातीचा नमुना केव्हीके केंद्रात न्या.',
+            'कृषी तज्ज्ञांकडून नेमके प्रमाण व लेबल तपासून घ्या.',
+            'स्वच्छ पाण्यात स्वतंत्रपणे फवारणी द्रावण तयार करा (दोन रसायने स्वतःहून मिसळू नका).',
+          ]
+        : isHi
+        ? [
+            'प्रभावित 3-4 पत्तियां और मिट्टी का नमूना निकटतम KVK ले जाएं।',
+            'कृषि वैज्ञानिक से सटीक मात्रा और अनुमोदित लेबल की पुष्टि करें।',
+            'बिना जांच के कई रसायनों को एक साथ न मिलाएं।',
+          ]
+        : [
+            'Carry 3–4 symptomatic leaves and topsoil sample to nearest KVK lab.',
+            'Verify CIBRC label recommendation and threshold before any spray.',
+            'Never tank-mix multiple pesticides or foliar nutrients without jar-test and expert guidance.',
+          ],
+      estimatedCostInr: 'INR 1,000 - 2,000 per acre',
+      requiredMaterials: ['KVK Soil/Plant Pathology check', 'KVK-prescribed CIBRC-approved input'],
+      expectedBenefits: isMr
+        ? 'पिकाची वाढ आणि उत्पादनाचे अचूक संरक्षण होते.'
+        : isHi
+        ? 'अनावश्यक लागत घटती है और फसल की सुरक्षा सुनिश्चित होती है।'
+        : 'Reduces wasted input spending while protecting flowering and fruiting.',
+      timeRequired: '2–5 days',
+      potentialRisks: isMr
+        ? 'प्रमाणित सल्ल्याशिवाय रसायनांचे अधिक प्रमाण वापरल्यास पान करपण्याचा धोका असतो.'
+        : isHi
+        ? 'बिना प्रमाणित सलाह अधिक मात्रा से पत्ती झुलसने का खतरा हो सकता है।'
+        : 'Incorrect unverified doses can scorch foliage or harm beneficial pollinators.',
+      localAvailability: `District KVK & licensed agro-service centres in ${district}, ${state}.`,
+      references: ['DAC&FW Soil Health Card Norms', 'CIBRC Approved Crop Protection Guidelines'],
+    },
+    preventiveMeasures: isMr
+      ? [
+          'पिकांची फेरपालट (कापूस/सोयाबीन नंतर कडधान्ये किंवा तृणधान्ये) करा.',
+          'शेतातील पाण्याचा निचरा मोकळा ठेवा व पिकांचे अवशेष जाळू नका.',
+          'दर २ वर्षांनी एकदा माती परीक्षण करून सेंद्रिय कर्ब तपासा.',
+        ]
+      : isHi
+      ? [
+          'हर मौसम में फसल चक्र (दालें या अनाज के साथ अदला-बदली) अपनाएं।',
+          'खेत में जल निकासी साफ रखें और पराली/अवशेष न जलाएं।',
+          'हर 2 साल में मिट्टी जांच कर जैविक कार्बन की स्थिति देखें।',
+        ]
+      : [
+          'Follow seasonal crop rotation with pulses or millets to break pest cycles.',
+          'Keep field drainage clear and recycle crop residues via composting instead of burning.',
+          'Test soil every 2 years to track Organic Carbon and pH.',
+        ],
+    kvkEscalationReason: isMr
+      ? 'पाने मोठ्या प्रमाणावर गळत असल्यास, मुळे कुजत असल्यास किंवा कीड झपाट्याने वाढत असल्यास तात्काळ जवळच्या केव्हीके तज्ज्ञांना भेटा.'
+      : isHi
+      ? 'यदि पत्तियां तेजी से झड़ रही हैं, जड़ सड़न दिख रही है या कीट प्रकोप बढ़ रहा है, तो तुरंत KVK विशेषज्ञ से मिलें।'
+      : `Visit ${district} KVK immediately if wilting spreads across patches, roots rot, or symptoms exceed 15–20% of the field.`,
+    safetyNotice: isMr
+      ? 'फार्मसेतु अनधिकृत कीटकनाशक किंवा खतांचे प्रमाण सुचवत नाही. कोणतीही फवारणी केव्हीके किंवा सीआयबीआरसी लेबलनुसारच करा.'
+      : isHi
+      ? 'फार्मसेतु अनधिकृत कीटनाशक या खाद की मात्रा नहीं बताता है। हमेशा KVK सलाह और CIBRC लेबल के अनुसार ही उपयोग करें।'
+      : 'FarmSetu never fabricates pesticide or fertilizer dosages. Confirm exact application rates with your district KVK or Soil Health Card officer.',
+    references: [
+      'ICAR Krishi Vigyan Kendra (KVK) Network',
+      'Department of Agriculture & Farmers Welfare (DA&FW)',
+    ],
+  };
+}
+

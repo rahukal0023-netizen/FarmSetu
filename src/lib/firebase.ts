@@ -28,6 +28,8 @@ import type {
   AdminRole,
   AdminUserDoc,
   AuditLogDoc,
+  BlogArticleDoc,
+  BlogCategory,
   FarmerRecordDoc,
   KnowledgeEntryDoc,
   RdAccessRequestDoc,
@@ -206,6 +208,7 @@ export async function saveConsultationDualLayer(params: {
       outcomeStatus: 'pending',
       isAnonymised: true,
       containsPii: false,
+      consentWithdrawn: false,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -254,7 +257,11 @@ export async function submitFarmerFeedback(params: {
     const insightRef = doc(db, 'research_insights', receipt.researchInsightId);
     try {
       const snap = await getDoc(insightRef);
-      if (snap.exists() && snap.data()?.outcomeStatus === 'pending') {
+      if (
+        snap.exists() &&
+        snap.data()?.outcomeStatus === 'pending' &&
+        snap.data()?.consentWithdrawn !== true
+      ) {
         batch.update(insightRef, {
           outcomeStatus: params.feedbackStatus,
           updatedAt: serverTimestamp(),
@@ -283,11 +290,32 @@ export async function loadFarmerRecordById(recordId: string): Promise<FarmerReco
   }
 }
 
-export async function withdrawConsentAndErasePii(recordId: string): Promise<void> {
+export async function withdrawConsentAndErasePii(
+  recordId: string,
+  options?: { researchInsightId?: string }
+): Promise<void> {
   const path = `farmer_records/${recordId}`;
   const logId = generateSecureId('log', 18);
+  const farmerRef = doc(db, 'farmer_records', recordId);
+
+  let insightId = options?.researchInsightId;
+  try {
+    const farmerSnap = await getDoc(farmerRef);
+    if (farmerSnap.exists()) {
+      const existingData = farmerSnap.data() as FarmerRecordDoc;
+      if (existingData.consentWithdrawn) {
+        return;
+      }
+      if (!insightId && existingData.researchInsightId) {
+        insightId = existingData.researchInsightId;
+      }
+    }
+  } catch {
+    // Proceed with direct write attempt so Firestore Rules adjudicate cleanly
+  }
+
   const batch = writeBatch(db);
-  batch.update(doc(db, 'farmer_records', recordId), {
+  batch.update(farmerRef, {
     consentWithdrawn: true,
     consentResearchSharing: false,
     farmerName: '',
@@ -297,12 +325,28 @@ export async function withdrawConsentAndErasePii(recordId: string): Promise<void
     problemDescription: '[Erased by farmer consent withdrawal]',
     updatedAt: serverTimestamp(),
   });
+
+  if (insightId) {
+    try {
+      const insightRef = doc(db, 'research_insights', insightId);
+      const insightSnap = await getDoc(insightRef);
+      if (insightSnap.exists() && insightSnap.data()?.consentWithdrawn !== true) {
+        batch.update(insightRef, {
+          consentWithdrawn: true,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Non-blocking check if insight was already deleted
+    }
+  }
+
   batch.set(doc(db, 'audit_logs', logId), {
     logId,
     action: 'consent_withdrawn',
     actorEmail: 'farmer_self_service',
     targetId: recordId,
-    details: 'Farmer withdrew research consent and cleared optional personal fields.',
+    details: 'Farmer withdrew research consent, cleared optional personal fields, and deactivated linked trend sharing.',
     createdAt: serverTimestamp(),
   });
 
@@ -313,54 +357,18 @@ export async function withdrawConsentAndErasePii(recordId: string): Promise<void
   }
 }
 
-export async function fetchAnonymisedInsights(maxCount = 120): Promise<ResearchInsightDoc[]> {
-  const path = 'research_insights';
+export async function fetchPublishedBlogs(maxCount = 50): Promise<BlogArticleDoc[]> {
+  const path = 'blog_articles';
   try {
     const q = query(
       collection(db, path),
-      where('isAnonymised', '==', true),
-      where('containsPii', '==', false),
-      orderBy('createdAt', 'desc'),
+      where('status', '==', 'published'),
       limit(maxCount)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as ResearchInsightDoc);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
-}
-
-export async function submitRdAccessRequest(params: {
-  organisationName: string;
-  organisationType: string;
-  contactName: string;
-  contactEmail: string;
-  researchPurpose: string;
-  requestedDataset: string;
-  intendedUse: string;
-  targetRegions: string;
-}): Promise<string> {
-  const requestId = generateSecureId('rdreq', 18);
-  const path = `rd_access_requests/${requestId}`;
-  try {
-    await setDoc(doc(db, 'rd_access_requests', requestId), {
-      requestId,
-      organisationName: params.organisationName.trim().slice(0, 200),
-      organisationType: params.organisationType,
-      contactName: params.contactName.trim().slice(0, 120),
-      contactEmail: params.contactEmail.trim().slice(0, 160),
-      researchPurpose: params.researchPurpose.trim().slice(0, 1500),
-      requestedDataset: params.requestedDataset.trim().slice(0, 200),
-      intendedUse: params.intendedUse.trim().slice(0, 1000),
-      targetRegions: params.targetRegions.trim().slice(0, 300),
-      agreedToEthicsCharter: true,
-      status: 'pending',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    return requestId;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    return snap.docs.map((d) => d.data() as BlogArticleDoc);
+  } catch {
+    return [];
   }
 }
 
@@ -416,7 +424,14 @@ export async function fetchAdminTelemetryOnServer(user: User) {
 export async function exportResearchCsvOnServer(
   user: User,
   filters: { state?: string; district?: string; crop?: string; category?: string }
-): Promise<{ recordCount: number; csvContent: string; exportedAt: string }> {
+): Promise<{
+  recordCount: number;
+  cohortCount?: number;
+  suppressedSmallCohorts?: boolean;
+  minCohortThreshold?: number;
+  csvContent: string;
+  exportedAt: string;
+}> {
   const idToken = await user.getIdToken();
   const resp = await fetch('/api/admin/export-research-csv', {
     method: 'POST',
@@ -449,49 +464,159 @@ export async function generateKnowledgeDraftOnServer(
   return data;
 }
 
+function timestampToMs(ts: unknown): number {
+  if (!ts || typeof ts !== 'object') return 0;
+  const obj = ts as { seconds?: number; toMillis?: () => number };
+  if (typeof obj.toMillis === 'function') return obj.toMillis();
+  if (typeof obj.seconds === 'number') return obj.seconds * 1000;
+  return 0;
+}
+
 export async function fetchAdminPortalCollections(role: AdminRole): Promise<{
   farmerRecords: FarmerRecordDoc[];
   researchInsights: ResearchInsightDoc[];
   rdRequests: RdAccessRequestDoc[];
   knowledgeEntries: KnowledgeEntryDoc[];
+  blogArticles: BlogArticleDoc[];
   adminUsers: AdminUserDoc[];
   systemSettings: SystemSettingsDoc | null;
   auditLogs: AuditLogDoc[];
 }> {
   try {
-    const canViewFarmerLayerA = role !== 'data_analyst';
+    const isSuper = role === 'super_admin';
+    if (!isSuper) {
+      throw new Error('Administrative datasets are restricted to active Super Admins at launch.');
+    }
 
-    const [farmerSnap, insightSnap, rdSnap, kbSnap, adminsSnap, settingsSnap, logSnap] = await Promise.all([
-      canViewFarmerLayerA
-        ? getDocs(query(collection(db, 'farmer_records'), orderBy('createdAt', 'desc'), limit(200)))
-        : Promise.resolve(null),
+    const [farmerSnap, insightSnap, rdSnap, kbSnap, blogSnap, adminsSnap, settingsSnap, logSnap] = await Promise.all([
+      getDocs(query(collection(db, 'farmer_records'), orderBy('createdAt', 'desc'), limit(200))),
       getDocs(
         query(
           collection(db, 'research_insights'),
           where('isAnonymised', '==', true),
           where('containsPii', '==', false),
-          orderBy('createdAt', 'desc'),
-          limit(200)
+          where('consentWithdrawn', '==', false),
+          limit(250)
         )
       ),
-      getDocs(query(collection(db, 'rd_access_requests'), orderBy('createdAt', 'desc'), limit(100))),
+      getDocs(query(collection(db, 'rd_access_requests'), orderBy('createdAt', 'desc'), limit(50))),
       getDocs(query(collection(db, 'knowledge_base'), orderBy('updatedAt', 'desc'), limit(100))),
+      getDocs(query(collection(db, 'blog_articles'), orderBy('updatedAt', 'desc'), limit(100))),
       getDocs(query(collection(db, 'admins'), limit(50))),
       getDoc(doc(db, 'system_settings', 'global_config')),
       getDocs(query(collection(db, 'audit_logs'), orderBy('createdAt', 'desc'), limit(100))),
     ]);
 
+    const sortedInsights = insightSnap.docs
+      .map((d) => d.data() as ResearchInsightDoc)
+      .sort((a, b) => timestampToMs(b.createdAt) - timestampToMs(a.createdAt));
+
     return {
-      farmerRecords: farmerSnap ? farmerSnap.docs.map((d) => d.data() as FarmerRecordDoc) : [],
-      researchInsights: insightSnap.docs.map((d) => d.data() as ResearchInsightDoc),
+      farmerRecords: farmerSnap.docs.map((d) => d.data() as FarmerRecordDoc),
+      researchInsights: sortedInsights,
       rdRequests: rdSnap.docs.map((d) => d.data() as RdAccessRequestDoc),
       knowledgeEntries: kbSnap.docs.map((d) => d.data() as KnowledgeEntryDoc),
+      blogArticles: blogSnap.docs.map((d) => d.data() as BlogArticleDoc),
       adminUsers: adminsSnap.docs.map((d) => d.data() as AdminUserDoc),
       systemSettings: settingsSnap.exists() ? (settingsSnap.data() as SystemSettingsDoc) : null,
       auditLogs: logSnap.docs.map((d) => d.data() as AuditLogDoc),
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'admin_portal_collections');
+  }
+}
+
+export async function upsertBlogArticle(params: {
+  articleId?: string;
+  title: string;
+  titleHi?: string;
+  titleMr?: string;
+  summary: string;
+  summaryHi?: string;
+  summaryMr?: string;
+  content: string;
+  contentHi?: string;
+  contentMr?: string;
+  category: BlogCategory;
+  sourceAttribution: string;
+  sourceUrl?: string;
+  readTimeMinutes: number;
+  isPopular: boolean;
+  status: 'published' | 'draft' | 'archived';
+  publishedDate?: string;
+  actorEmail: string;
+  actorRole: AdminRole;
+}): Promise<string> {
+  const isNew = !params.articleId;
+  const articleId = params.articleId || generateSecureId('blog', 14);
+  const logId = generateSecureId('log', 18);
+  const batch = writeBatch(db);
+
+  const payload: Record<string, unknown> = {
+    articleId,
+    title: params.title.trim().slice(0, 240),
+    summary: params.summary.trim().slice(0, 1500),
+    content: params.content.trim().slice(0, 12000),
+    category: params.category,
+    sourceAttribution: params.sourceAttribution.trim().slice(0, 200),
+    readTimeMinutes: Math.max(1, Math.min(60, Math.round(params.readTimeMinutes || 4))),
+    isPopular: Boolean(params.isPopular),
+    status: params.status,
+    authorEmail: params.actorEmail.trim().slice(0, 160),
+    publishedDate: (params.publishedDate || new Date().toISOString().slice(0, 10)).slice(0, 40),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (params.titleHi?.trim()) payload.titleHi = params.titleHi.trim().slice(0, 240);
+  if (params.titleMr?.trim()) payload.titleMr = params.titleMr.trim().slice(0, 240);
+  if (params.summaryHi?.trim()) payload.summaryHi = params.summaryHi.trim().slice(0, 1500);
+  if (params.summaryMr?.trim()) payload.summaryMr = params.summaryMr.trim().slice(0, 1500);
+  if (params.contentHi?.trim()) payload.contentHi = params.contentHi.trim().slice(0, 12000);
+  if (params.contentMr?.trim()) payload.contentMr = params.contentMr.trim().slice(0, 12000);
+  if (params.sourceUrl?.trim()) payload.sourceUrl = params.sourceUrl.trim().slice(0, 400);
+
+  if (isNew) {
+    payload.createdAt = serverTimestamp();
+    batch.set(doc(db, 'blog_articles', articleId), payload);
+  } else {
+    batch.update(doc(db, 'blog_articles', articleId), payload);
+  }
+
+  batch.set(doc(db, 'audit_logs', logId), {
+    logId,
+    action: isNew ? 'blog_created' : 'blog_updated',
+    actorEmail: params.actorEmail.slice(0, 160),
+    actorRole: params.actorRole,
+    targetId: articleId,
+    details: `Blog "${params.title.slice(0, 70)}" (${params.category}) saved as ${params.status}.`,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return articleId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `blog_articles/${articleId}`);
+  }
+}
+
+export async function removeBlogArticle(articleId: string, actorEmail: string, actorRole: AdminRole): Promise<void> {
+  const logId = generateSecureId('log', 18);
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'blog_articles', articleId));
+  batch.set(doc(db, 'audit_logs', logId), {
+    logId,
+    action: 'blog_deleted',
+    actorEmail: actorEmail.slice(0, 160),
+    actorRole,
+    targetId: articleId,
+    details: 'Super Admin deleted blog article.',
+    createdAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `blog_articles/${articleId}`);
   }
 }
 

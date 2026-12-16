@@ -184,6 +184,38 @@ export interface CropDiscoveryResult {
   riskDisclaimer: string;
 }
 
+export interface AskAssistantRequest {
+  question: string;
+  topic: 'crop_disease' | 'pest' | 'nutrient' | 'soil_water' | 'organic' | 'general';
+  crop?: string;
+  district: string;
+  state: string;
+  language: SupportedLanguage;
+  weatherSummary?: string;
+  verifiedKnowledge?: VerifiedKnowledgeContext[];
+}
+
+export interface AskAssistantResult {
+  success: boolean;
+  analysisMode: 'live_ai' | 'demo_sample';
+  modelUsed: string;
+  latencyMs?: number;
+  cropIdentified: string;
+  answerSummary: string;
+  likelyCauses: Array<{
+    cause: string;
+    likelihood: 'likely' | 'possible' | 'uncertain';
+    reason: string;
+  }>;
+  uncertaintyDisclosure: string;
+  optionA: SolutionDetail;
+  optionB: SolutionDetail;
+  preventiveMeasures: string[];
+  kvkEscalationReason: string;
+  safetyNotice: string;
+  references: string[];
+}
+
 export interface AIProviderInfo {
   id: string;
   name: string;
@@ -199,4 +231,6 @@ export interface AIProvider {
   diagnoseCrop(req: FarmerDiagnosisRequest): Promise<CropDiagnosisResult>;
   analyzeReport(req: ReportAnalysisRequest): Promise<ReportAnalysisResult>;
   discoverCrops(req: CropDiscoveryRequest): Promise<CropDiscoveryResult>;
+  askAssistant(req: AskAssistantRequest): Promise<AskAssistantResult>;
 }
+

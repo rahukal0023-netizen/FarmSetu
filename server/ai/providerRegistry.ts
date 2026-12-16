@@ -7,8 +7,11 @@ export const geminiProvider = new GeminiAgriculturalProvider();
 export interface UsageMetrics {
   totalAiRequests: number;
   diagnoseCalls: number;
+  askAssistantCalls: number;
   reportCalls: number;
   cropDiscoveryCalls: number;
+  translateCalls: number;
+  translateCacheHits: number;
   knowledgeDraftCalls: number;
   weatherLookups: number;
   demoFallbackCalls: number;
@@ -20,8 +23,11 @@ export interface UsageMetrics {
 export const runtimeUsageMetrics: UsageMetrics = {
   totalAiRequests: 0,
   diagnoseCalls: 0,
+  askAssistantCalls: 0,
   reportCalls: 0,
   cropDiscoveryCalls: 0,
+  translateCalls: 0,
+  translateCacheHits: 0,
   knowledgeDraftCalls: 0,
   weatherLookups: 0,
   demoFallbackCalls: 0,

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { AlertTriangle, Compass, Loader2, Sprout } from 'lucide-react';
+import turmericIntercropImg from '../assets/images/crop_turmeric_intercrop_1797398213378.jpg';
 import { INDIA_STATES_AND_UTS } from '../data/indiaLocations';
 import { TRANSLATIONS } from '../i18n/translations';
 import type { CropDiscoveryResult, SupportedLanguage } from '../types/farmsetu';
@@ -59,7 +60,7 @@ export const DiscoverNextCropSection: React.FC<DiscoverNextCropSectionProps> = (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
           <div className="lg:col-span-7 space-y-6">
             <div className="space-y-2">
-              <p className="text-xs font-semibold text-[#166534]">03. Diversification &amp; Value Addition</p>
+              <p className="text-xs font-semibold text-[#166534]">08. Crop &amp; Market Opportunities</p>
               <h2 className="text-2xl sm:text-3xl font-bold text-[#18291E] text-balance">
                 {t.discoverSectionTitle}
               </h2>
@@ -180,7 +181,7 @@ export const DiscoverNextCropSection: React.FC<DiscoverNextCropSectionProps> = (
           <div className="lg:col-span-5">
             <div className="h-full min-h-[280px] rounded-2xl overflow-hidden border border-[#DCE2D7] bg-[#E8EDE2] relative">
               <img
-                src="/src/assets/images/crop_turmeric_intercrop_1797398213378.jpg"
+                src={turmericIntercropImg}
                 alt="Turmeric and agroforestry intercropping on an Indian farm"
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"

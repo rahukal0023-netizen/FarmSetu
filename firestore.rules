@@ -33,7 +33,7 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // Strictly read RBAC role & active flag from /admins/{uid} (ZERO hardcoded emails or client claims)
+    // Strictly read RBAC role & active flag from /admins/{uid} (Single-Super-Admin launch lock)
     function adminDoc() {
       return get(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
@@ -42,7 +42,7 @@ service cloud.firestore {
       return isSignedIn() &&
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
         adminDoc().data.active == true &&
-        adminDoc().data.role in ['super_admin', 'research_admin', 'data_analyst', 'support_admin'];
+        adminDoc().data.role == 'super_admin';
     }
 
     function hasAdminRole(allowedRoles) {
@@ -98,12 +98,13 @@ service cloud.firestore {
       return data.keys().hasAll([
           'insightId', 'district', 'state', 'crop', 'category', 'primaryIssue',
           'confidenceLevel', 'recommendedSolution', 'outcomeStatus',
-          'isAnonymised', 'containsPii', 'createdAt', 'updatedAt'
+          'isAnonymised', 'containsPii', 'consentWithdrawn', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
           'insightId', 'district', 'state', 'crop', 'category', 'primaryIssue',
           'confidenceLevel', 'recommendedSolution', 'soilStatus', 'waterStatus',
-          'outcomeStatus', 'isAnonymised', 'containsPii', 'createdAt', 'updatedAt'
+          'outcomeStatus', 'isAnonymised', 'containsPii', 'consentWithdrawn',
+          'createdAt', 'updatedAt'
         ]) &&
         data.insightId == insightId &&
         data.district is string && data.district.size() >= 1 && data.district.size() <= 120 &&
@@ -118,6 +119,7 @@ service cloud.firestore {
         data.outcomeStatus in ['pending', 'implemented', 'partially_implemented', 'unsuccessful', 'resolved', 'persists'] &&
         data.isAnonymised == true &&
         data.containsPii == false &&
+        data.consentWithdrawn is bool &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -217,7 +219,8 @@ service cloud.firestore {
           'rd_request_under_review', 'consent_withdrawn', 'record_deleted',
           'admin_added', 'admin_updated', 'admin_deactivated',
           'knowledge_created', 'knowledge_verified', 'knowledge_updated',
-          'settings_updated', 'admin_login'
+          'settings_updated', 'admin_login',
+          'blog_created', 'blog_updated', 'blog_deleted'
         ] &&
         data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160 &&
         (!('actorRole' in data) || (data.actorRole is string && data.actorRole.size() <= 40)) &&
@@ -226,12 +229,50 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidBlogArticle(data, articleId) {
+      return data.keys().hasAll([
+          'articleId', 'title', 'summary', 'content', 'category',
+          'sourceAttribution', 'readTimeMinutes', 'isPopular', 'status',
+          'authorEmail', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'articleId', 'title', 'titleHi', 'titleMr', 'summary', 'summaryHi', 'summaryMr',
+          'content', 'contentHi', 'contentMr', 'category', 'sourceAttribution', 'sourceUrl',
+          'readTimeMinutes', 'isPopular', 'status', 'authorEmail', 'publishedDate',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.articleId == articleId &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 240 &&
+        (!('titleHi' in data) || (data.titleHi is string && data.titleHi.size() <= 240)) &&
+        (!('titleMr' in data) || (data.titleMr is string && data.titleMr.size() <= 240)) &&
+        data.summary is string && data.summary.size() >= 10 && data.summary.size() <= 1500 &&
+        (!('summaryHi' in data) || (data.summaryHi is string && data.summaryHi.size() <= 1500)) &&
+        (!('summaryMr' in data) || (data.summaryMr is string && data.summaryMr.size() <= 1500)) &&
+        data.content is string && data.content.size() >= 20 && data.content.size() <= 12000 &&
+        (!('contentHi' in data) || (data.contentHi is string && data.contentHi.size() <= 12000)) &&
+        (!('contentMr' in data) || (data.contentMr is string && data.contentMr.size() <= 12000)) &&
+        data.category in [
+          'Organic farming', 'Crop disease management', 'Cotton farming', 'Soybean farming',
+          'Vegetable farming', 'Soil health', 'Water management', 'Modern agricultural technology',
+          'Low-cost farming', 'Government schemes', 'Alternative crops', 'Farm business and value addition'
+        ] &&
+        data.sourceAttribution is string && data.sourceAttribution.size() >= 2 && data.sourceAttribution.size() <= 200 &&
+        (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 400)) &&
+        data.readTimeMinutes is number && data.readTimeMinutes >= 1 && data.readTimeMinutes <= 60 &&
+        data.isPopular is bool &&
+        data.status in ['published', 'draft', 'archived'] &&
+        data.authorEmail is string && data.authorEmail.size() >= 3 && data.authorEmail.size() <= 160 &&
+        (!('publishedDate' in data) || (data.publishedDate is string && data.publishedDate.size() <= 40)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
-    // Layer A: Farmer Private Records (Data Analysts blocked from Layer A PII)
+    // Layer A: Farmer Private Records (Super Admin launch oversight; farmer token-locked self-service)
     match /farmer_records/{recordId} {
       allow get: if isValidPrivateRecordId(recordId);
-      allow list: if hasAdminRole(['super_admin', 'research_admin', 'support_admin']);
+      allow list: if isSuperAdmin();
       allow create: if isValidPrivateRecordId(recordId) &&
         isValidFarmerRecord(incoming(), recordId) &&
         incoming().createdAt == request.time &&
@@ -246,12 +287,16 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          hasAdminRole(['super_admin', 'support_admin']) ||
+          isSuperAdmin() ||
           (
+            existing().consentWithdrawn == false &&
+            existing().feedbackStatus == 'none' &&
+            incoming().feedbackStatus != 'none' &&
             incoming().receiptToken == existing().receiptToken &&
             incoming().diff(existing()).affectedKeys().hasOnly(['feedbackStatus', 'feedbackNotes', 'yieldObservation', 'updatedAt'])
           ) ||
           (
+            existing().consentWithdrawn == false &&
             incoming().receiptToken == existing().receiptToken &&
             incoming().consentWithdrawn == true &&
             incoming().consentResearchSharing == false &&
@@ -263,12 +308,20 @@ service cloud.firestore {
       allow delete: if isValidPrivateRecordId(recordId) && isSuperAdmin();
     }
 
-    // Layer B: Anonymised Agricultural Research Dataset (PII-free)
+    // Layer B: Anonymised Agricultural Dataset (PII-free, active consent only; strictly Super Admin oversight)
     match /research_insights/{insightId} {
-      allow get: if isValidId(insightId) && existing().isAnonymised == true && existing().containsPii == false;
-      allow list: if resource.data.isAnonymised == true && resource.data.containsPii == false;
+      allow get: if isValidId(insightId) &&
+        isSuperAdmin() &&
+        existing().isAnonymised == true &&
+        existing().containsPii == false &&
+        existing().consentWithdrawn == false;
+      allow list: if isSuperAdmin() &&
+        resource.data.isAnonymised == true &&
+        resource.data.containsPii == false &&
+        resource.data.consentWithdrawn == false;
       allow create: if isValidId(insightId) &&
         isValidResearchInsight(incoming(), insightId) &&
+        incoming().consentWithdrawn == false &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(insightId) &&
@@ -277,71 +330,82 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          hasAdminRole(['super_admin', 'research_admin']) ||
+          isSuperAdmin() ||
           (
+            existing().consentWithdrawn == false &&
             existing().outcomeStatus == 'pending' &&
+            incoming().outcomeStatus != 'pending' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['outcomeStatus', 'updatedAt'])
+          ) ||
+          (
+            existing().consentWithdrawn == false &&
+            incoming().consentWithdrawn == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['consentWithdrawn', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(insightId) && hasAdminRole(['super_admin', 'research_admin']);
+      allow delete: if isValidId(insightId) && isSuperAdmin();
     }
 
-    // R&D Partner Dataset Access Requests (Super Admin required for final approval/rejection)
+    // Legacy Partner Access Archive (Public submissions disabled; Super Admin governance only)
     match /rd_access_requests/{requestId} {
-      allow get: if isValidId(requestId) && isActiveAdmin();
-      allow list: if isActiveAdmin();
-      allow create: if isValidId(requestId) &&
-        isValidRdAccessRequest(incoming(), requestId) &&
-        incoming().status == 'pending' &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+      allow get: if isValidId(requestId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create: if false;
       allow update: if isValidId(requestId) &&
+        isSuperAdmin() &&
         isValidRdAccessRequest(incoming(), requestId) &&
         incoming().requestId == existing().requestId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        (
-          (
-            isSuperAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'approvedBySuperAdmin', 'updatedAt'])
-          ) ||
-          (
-            hasAdminRole(['research_admin']) &&
-            incoming().status == 'under_review' &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'updatedAt'])
-          )
-        );
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'approvedBySuperAdmin', 'updatedAt']);
       allow delete: if isValidId(requestId) && isSuperAdmin();
     }
 
-    // Agricultural Knowledge Base (Verified sources publicly readable for AI grounding)
+    // Agricultural Knowledge Base (Verified sources publicly readable for AI grounding; Super Admin curated at launch)
     match /knowledge_base/{entryId} {
-      allow get: if isValidId(entryId) && (existing().status == 'verified' || isActiveAdmin());
-      allow list: if resource.data.status == 'verified' || isActiveAdmin();
+      allow get: if isValidId(entryId) && (existing().status == 'verified' || isSuperAdmin());
+      allow list: if resource.data.status == 'verified' || isSuperAdmin();
       allow create: if isValidId(entryId) &&
+        isSuperAdmin() &&
         isValidKnowledgeEntry(incoming(), entryId) &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        (
-          hasAdminRole(['super_admin', 'research_admin']) ||
-          (hasAdminRole(['support_admin']) && incoming().status == 'under_review')
-        );
+        incoming().updatedAt == request.time;
       allow update: if isValidId(entryId) &&
+        isSuperAdmin() &&
         isValidKnowledgeEntry(incoming(), entryId) &&
         incoming().entryId == existing().entryId &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time &&
-        hasAdminRole(['super_admin', 'research_admin']);
+        incoming().updatedAt == request.time;
       allow delete: if isValidId(entryId) && isSuperAdmin();
     }
 
-    // Administrator RBAC Registry (Users can read only their own doc to verify status; only Super Admin mutates)
+    // Free Farming Knowledge Centre Blog Articles (Published articles readable publicly; Super Admin CMS at launch)
+    match /blog_articles/{articleId} {
+      allow get: if isValidId(articleId) && (existing().status == 'published' || isSuperAdmin());
+      allow list: if resource.data.status == 'published' || isSuperAdmin();
+      allow create: if isValidId(articleId) &&
+        isSuperAdmin() &&
+        isValidBlogArticle(incoming(), articleId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(articleId) &&
+        isSuperAdmin() &&
+        isValidBlogArticle(incoming(), articleId) &&
+        incoming().articleId == existing().articleId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(articleId) && isSuperAdmin();
+    }
+
+    // Administrator RBAC Registry (Users can read only their own doc; only active super_admin role may be active at launch)
     match /admins/{uid} {
-      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isActiveAdmin());
-      allow list: if isActiveAdmin();
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isSuperAdmin());
+      allow list: if isSuperAdmin();
       allow create: if isValidId(uid) && isSuperAdmin() && isValidAdminUser(incoming(), uid) &&
+        (incoming().role == 'super_admin' || incoming().active == false) &&
         incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(uid) && isSuperAdmin() && isValidAdminUser(incoming(), uid) &&
+        (incoming().role == 'super_admin' || incoming().active == false) &&
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time;
@@ -350,8 +414,8 @@ service cloud.firestore {
 
     // System Governance Settings
     match /system_settings/{settingId} {
-      allow get: if isValidId(settingId) && isActiveAdmin();
-      allow list: if isActiveAdmin();
+      allow get: if isValidId(settingId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
       allow create, update: if isValidId(settingId) && isSuperAdmin() &&
         isValidSystemSettings(incoming(), settingId) &&
         incoming().updatedAt == request.time;
@@ -360,14 +424,22 @@ service cloud.firestore {
 
     // Immutable Research Data & Governance Audit Logs
     match /audit_logs/{logId} {
-      allow get: if isValidId(logId) && isActiveAdmin();
-      allow list: if isActiveAdmin();
+      allow get: if isValidId(logId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
       allow create: if isValidId(logId) &&
         isValidAuditLog(incoming(), logId) &&
         incoming().createdAt == request.time &&
         (
-          isActiveAdmin() ||
-          incoming().action in ['consent_withdrawn', 'record_deleted']
+          isSuperAdmin() ||
+          (
+            incoming().action == 'consent_withdrawn' &&
+            incoming().actorEmail == 'farmer_self_service' &&
+            !('actorRole' in incoming()) &&
+            isValidPrivateRecordId(incoming().targetId) &&
+            exists(/databases/$(database)/documents/farmer_records/$(incoming().targetId)) &&
+            get(/databases/$(database)/documents/farmer_records/$(incoming().targetId)).data.consentWithdrawn == false &&
+            getAfter(/databases/$(database)/documents/farmer_records/$(incoming().targetId)).data.consentWithdrawn == true
+          )
         );
       allow update: if false;
       allow delete: if false;

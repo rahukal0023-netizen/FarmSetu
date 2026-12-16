@@ -22,14 +22,14 @@ service firebase.storage {
         request.resource.contentType.matches('^(application/pdf|image/(jpeg|png))$');
     }
 
-    // Verified ICAR / KVK / University publications uploaded by Research or Super Admins
+    // Verified ICAR / KVK / University publications uploaded by Super Admin
     match /knowledge_publications/{fileName} {
       allow get: if true;
       allow list: if false;
       allow write: if isSignedIn() && isAllowedPublication() &&
         firestore.exists(/databases/(ai-studio-57df8f57-cbf3-41de-bb03-4ce769634d22)/documents/admins/$(request.auth.uid)) &&
         firestore.get(/databases/(ai-studio-57df8f57-cbf3-41de-bb03-4ce769634d22)/documents/admins/$(request.auth.uid)).data.active == true &&
-        firestore.get(/databases/(ai-studio-57df8f57-cbf3-41de-bb03-4ce769634d22)/documents/admins/$(request.auth.uid)).data.role in ['super_admin', 'research_admin'];
+        firestore.get(/databases/(ai-studio-57df8f57-cbf3-41de-bb03-4ce769634d22)/documents/admins/$(request.auth.uid)).data.role == 'super_admin';
     }
 
     // Optional farmer follow-up media (only single-object access via unguessable >= 24 char recordId)

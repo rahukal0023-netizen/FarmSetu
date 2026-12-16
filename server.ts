@@ -15,6 +15,7 @@ import {
   runtimeUsageMetrics,
 } from './server/ai/providerRegistry.ts';
 import type {
+  AskAssistantRequest,
   CropDiscoveryRequest,
   FarmerDiagnosisRequest,
   ReportAnalysisRequest,
@@ -22,6 +23,7 @@ import type {
   UploadedFilePayload,
 } from './server/ai/types.ts';
 import {
+  getDemoAskAssistantResult,
   getDemoCropDiscoveryResult,
   getDemoDiagnosisResult,
   getDemoReportResult,
@@ -50,6 +52,30 @@ const ALLOWED_REPORT_MIMES = new Set(['image/jpeg', 'image/png', 'application/pd
 const rateBuckets = new Map<string, number[]>();
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_REQUESTS = 25;
+
+// In-memory LRU cache for UI/Blog dynamic translations to minimise Gemini cost
+const translationCache = new Map<string, string>();
+const MAX_TRANSLATION_CACHE_ITEMS = 1500;
+
+function getCachedTranslation(lang: SupportedLanguage, text: string): string | undefined {
+  const key = `${lang}::${text}`;
+  const hit = translationCache.get(key);
+  if (hit !== undefined) {
+    // Refresh insertion order for simple LRU
+    translationCache.delete(key);
+    translationCache.set(key, hit);
+  }
+  return hit;
+}
+
+function setCachedTranslation(lang: SupportedLanguage, text: string, translated: string) {
+  const key = `${lang}::${text}`;
+  if (translationCache.size >= MAX_TRANSLATION_CACHE_ITEMS) {
+    const oldestKey = translationCache.keys().next().value;
+    if (oldestKey) translationCache.delete(oldestKey);
+  }
+  translationCache.set(key, translated);
+}
 
 function rateLimitMiddleware(req: Request, res: Response, next: NextFunction) {
   const clientIp = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || 'unknown';
@@ -203,7 +229,7 @@ async function startServer() {
     });
   });
 
-  app.get('/api/weather', async (req, res) => {
+  app.get('/api/weather', rateLimitMiddleware, async (req, res) => {
     const district = typeof req.query.district === 'string' ? req.query.district.slice(0, 100) : 'Nagpur';
     const state = typeof req.query.state === 'string' ? req.query.state.slice(0, 100) : 'Maharashtra';
     const weather = await fetchDistrictWeather(district, state);
@@ -441,10 +467,19 @@ async function startServer() {
       const result = await geminiProvider.analyzeReport(reportReq);
       res.json(result);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to analyze lab report.';
-      runtimeUsageMetrics.lastError = message;
-      const status = message.includes('exceeds') || message.includes('Unsupported') || message.includes('signature') ? 400 : 500;
-      res.status(status).json({ error: message });
+      const classified = classifyGeminiError(err);
+      runtimeUsageMetrics.lastError = classified.message;
+      const status =
+        classified.message.includes('exceeds') ||
+        classified.message.includes('Unsupported') ||
+        classified.message.includes('signature')
+          ? 400
+          : classified.statusCode;
+      res.status(status).json({
+        code: classified.code,
+        transient: classified.transient,
+        error: classified.message,
+      });
     }
   });
 
@@ -499,16 +534,169 @@ async function startServer() {
       const result = await geminiProvider.discoverCrops(discoveryReq);
       res.json(result);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to discover crop opportunities.';
-      runtimeUsageMetrics.lastError = message;
-      res.status(500).json({ error: message });
+      const classified = classifyGeminiError(err);
+      runtimeUsageMetrics.lastError = classified.message;
+      res.status(classified.statusCode).json({
+        code: classified.code,
+        transient: classified.transient,
+        error: classified.message,
+      });
+    }
+  });
+
+  // --- Ask FarmSetu AI (Multilingual Text Agricultural Q&A, no registration required) ---
+  app.post('/api/ask-assistant', rateLimitMiddleware, async (req, res) => {
+    try {
+      const body = req.body as Record<string, unknown>;
+      const question = typeof body.question === 'string' ? body.question.trim().slice(0, 2000) : '';
+      const district = typeof body.district === 'string' ? body.district.trim().slice(0, 120) : 'Nagpur';
+      const state = typeof body.state === 'string' ? body.state.trim().slice(0, 120) : 'Maharashtra';
+      const crop = typeof body.crop === 'string' ? body.crop.trim().slice(0, 100) : '';
+      const language = normalizeLanguage(body.language);
+      const validTopics = new Set(['crop_disease', 'pest', 'nutrient', 'soil_water', 'organic', 'general']);
+      const topic = (
+        typeof body.topic === 'string' && validTopics.has(body.topic) ? body.topic : 'general'
+      ) as AskAssistantRequest['topic'];
+
+      if (question.length < 8 && body.demoMode !== true) {
+        res.status(400).json({
+          error: 'Please enter a clear farming question (at least 8 characters) or run the Sample Demo.',
+        });
+        return;
+      }
+
+      if (body.demoMode === true) {
+        runtimeUsageMetrics.demoFallbackCalls += 1;
+        res.json(getDemoAskAssistantResult(language, district, state, crop));
+        return;
+      }
+
+      if (!geminiProvider.isConfigured()) {
+        res.status(503).json({
+          code: 'API_NOT_CONFIGURED',
+          error: 'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets, or try Sample Demo.',
+        });
+        return;
+      }
+
+      const [weather, verifiedKnowledge] = await Promise.all([
+        fetchDistrictWeather(district, state),
+        Promise.race([
+          fetchVerifiedKnowledgeEntries(`${crop} ${question}`),
+          new Promise<never[]>((resolve) => setTimeout(() => resolve([]), 1600)),
+        ]),
+      ]);
+
+      runtimeUsageMetrics.totalAiRequests += 1;
+      runtimeUsageMetrics.askAssistantCalls += 1;
+      recordEstimatedAiCost(1600);
+
+      const result = await geminiProvider.askAssistant({
+        question,
+        topic,
+        crop: crop || undefined,
+        district,
+        state,
+        language,
+        weatherSummary: weather.summary,
+        verifiedKnowledge,
+      });
+
+      res.json({ ...result, weather });
+    } catch (err) {
+      const classified = classifyGeminiError(err);
+      runtimeUsageMetrics.lastError = classified.message;
+      res.status(classified.statusCode).json({
+        code: classified.code,
+        transient: classified.transient,
+        error: classified.message,
+      });
+    }
+  });
+
+  // --- Cached Multilingual Batch Translation Route (strictly capped to prevent cost spikes) ---
+  app.post('/api/translate-batch', rateLimitMiddleware, async (req, res) => {
+    try {
+      const body = req.body as Record<string, unknown>;
+      const targetLanguage = normalizeLanguage(body.targetLanguage);
+      const rawTexts = Array.isArray(body.texts) ? body.texts : [];
+
+      if (rawTexts.length === 0) {
+        res.json({ targetLanguage, translations: {}, cacheHits: 0, fallback: false });
+        return;
+      }
+
+      const uniqueTexts = Array.from(
+        new Set(
+          rawTexts
+            .filter((t): t is string => typeof t === 'string')
+            .map((t) => t.trim().slice(0, 2500))
+            .filter((t) => t.length > 0)
+        )
+      ).slice(0, 20);
+
+      if (targetLanguage === 'en') {
+        const direct: Record<string, string> = {};
+        for (const t of uniqueTexts) direct[t] = t;
+        res.json({ targetLanguage, translations: direct, cacheHits: uniqueTexts.length, fallback: false });
+        return;
+      }
+
+      const translations: Record<string, string> = {};
+      const missing: string[] = [];
+      let cacheHits = 0;
+
+      for (const text of uniqueTexts) {
+        const hit = getCachedTranslation(targetLanguage, text);
+        if (hit) {
+          translations[text] = hit;
+          cacheHits += 1;
+        } else {
+          missing.push(text);
+        }
+      }
+      runtimeUsageMetrics.translateCacheHits += cacheHits;
+
+      if (missing.length === 0) {
+        res.json({ targetLanguage, translations, cacheHits, fallback: false });
+        return;
+      }
+
+      if (!geminiProvider.isConfigured()) {
+        for (const text of missing) translations[text] = text;
+        res.json({ targetLanguage, translations, cacheHits, fallback: true });
+        return;
+      }
+
+      runtimeUsageMetrics.totalAiRequests += 1;
+      runtimeUsageMetrics.translateCalls += 1;
+      recordEstimatedAiCost(Math.min(1800, 350 + missing.length * 140));
+
+      const translatedList = await geminiProvider.translateBatch(missing, targetLanguage);
+      missing.forEach((src, idx) => {
+        const val = translatedList[idx] || src;
+        translations[src] = val;
+        setCachedTranslation(targetLanguage, src, val);
+      });
+
+      res.json({ targetLanguage, translations, cacheHits, fallback: false });
+    } catch {
+      // Safe fallback to original text so language switches never break UI
+      res.json({
+        targetLanguage: normalizeLanguage((req.body as Record<string, unknown>)?.targetLanguage),
+        translations: {},
+        cacheHits: 0,
+        fallback: true,
+      });
     }
   });
 
   // --- Protected Server-Side Administrator Endpoints (/api/admin/*) ---
+  // Single-Super-Admin launch architecture: only active super_admin accounts are permitted.
   app.get(
     '/api/admin/session',
-    requireAdminRole(['super_admin', 'research_admin', 'data_analyst', 'support_admin']),
+    rateLimitMiddleware,
+    requireAdminRole(['super_admin']),
     async (req: AdminRequest, res: Response) => {
       res.json({
         authenticated: true,
@@ -525,7 +713,8 @@ async function startServer() {
 
   app.get(
     '/api/admin/telemetry',
-    requireAdminRole(['super_admin', 'research_admin', 'data_analyst', 'support_admin']),
+    rateLimitMiddleware,
+    requireAdminRole(['super_admin']),
     async (_req: AdminRequest, res: Response) => {
       res.json({
         providers: getRegisteredProviders(),
@@ -539,9 +728,10 @@ async function startServer() {
   app.post(
     '/api/admin/export-research-csv',
     rateLimitMiddleware,
-    requireAdminRole(['super_admin', 'research_admin', 'data_analyst']),
+    requireAdminRole(['super_admin']),
     async (req: AdminRequest, res: Response) => {
       try {
+        const MIN_EXPORT_COHORT_SIZE = 10;
         const body = req.body as Record<string, unknown>;
         const filters = {
           state: typeof body.state === 'string' ? body.state.trim() : undefined,
@@ -551,30 +741,78 @@ async function startServer() {
         };
 
         const rows = await fetchResearchInsightsForExport(req.adminUser!.idToken, filters);
+
+        // Aggregate into regional/crop cohorts and suppress any cohort with < 10 consented records.
+        // Never export raw insightId, exact timestamps, or single-record rows.
+        const cohortMap = new Map<
+          string,
+          {
+            state: string;
+            district: string;
+            crop: string;
+            category: string;
+            cohortSize: number;
+            resolvedOrImplementedCount: number;
+            pendingCount: number;
+          }
+        >();
+
+        for (const r of rows) {
+          const st = String(r.state || 'Unknown');
+          const dist = String(r.district || 'Unknown');
+          const crop = String(r.crop || 'Unspecified');
+          const cat = String(r.category || 'other');
+          const key = `${st}|${dist}|${crop}|${cat}`;
+          const existing = cohortMap.get(key) || {
+            state: st,
+            district: dist,
+            crop,
+            category: cat,
+            cohortSize: 0,
+            resolvedOrImplementedCount: 0,
+            pendingCount: 0,
+          };
+          existing.cohortSize += 1;
+          const outcome = String(r.outcomeStatus || 'pending');
+          if (outcome === 'resolved' || outcome === 'implemented') {
+            existing.resolvedOrImplementedCount += 1;
+          } else if (outcome === 'pending') {
+            existing.pendingCount += 1;
+          }
+          cohortMap.set(key, existing);
+        }
+
+        const eligibleCohorts = Array.from(cohortMap.values())
+          .filter((c) => c.cohortSize >= MIN_EXPORT_COHORT_SIZE)
+          .sort((a, b) => b.cohortSize - a.cohortSize);
+
+        const suppressedSmallCohorts = cohortMap.size - eligibleCohorts.length;
+        const exportedRecordCount = eligibleCohorts.reduce((acc, c) => acc + c.cohortSize, 0);
+
         const headers = [
-          'insightId',
           'state',
           'district',
           'crop',
           'category',
-          'primaryIssue',
-          'confidenceLevel',
-          'recommendedSolution',
-          'soilStatus',
-          'waterStatus',
-          'outcomeStatus',
-          'createdAt',
+          'cohortSize',
+          'resolvedOrImplementedCount',
+          'pendingCount',
+          'privacyThresholdApplied',
         ];
 
         const csvLines = [headers.join(',')];
-        for (const r of rows) {
-          const line = headers
-            .map((h) => {
-              const val = String(r[h] ?? '').replace(/"/g, '""');
-              return `"${val}"`;
-            })
-            .join(',');
-          csvLines.push(line);
+        for (const c of eligibleCohorts) {
+          const vals = [
+            c.state,
+            c.district,
+            c.crop,
+            c.category,
+            String(c.cohortSize),
+            String(c.resolvedOrImplementedCount),
+            String(c.pendingCount),
+            `n>=${MIN_EXPORT_COHORT_SIZE}`,
+          ];
+          csvLines.push(vals.map((v) => `"${v.replace(/"/g, '""')}"`).join(','));
         }
 
         await writeServerAuditLog({
@@ -583,11 +821,14 @@ async function startServer() {
           actorEmail: req.adminUser!.email,
           actorRole: req.adminUser!.role,
           targetId: 'research_insights',
-          details: `Server-verified CSV export of ${rows.length} anonymised records (filters: ${JSON.stringify(filters)}).`,
+          details: `Server-verified cohort CSV export (k>=${MIN_EXPORT_COHORT_SIZE}): ${eligibleCohorts.length} cohorts (${exportedRecordCount} records); small cohorts suppressed=${suppressedSmallCohorts > 0 ? 'yes' : 'no'}.`,
         });
 
         res.json({
-          recordCount: rows.length,
+          recordCount: exportedRecordCount,
+          cohortCount: eligibleCohorts.length,
+          suppressedSmallCohorts: suppressedSmallCohorts > 0,
+          minCohortThreshold: MIN_EXPORT_COHORT_SIZE,
           csvContent: csvLines.join('\n'),
           exportedAt: new Date().toISOString(),
         });
@@ -601,7 +842,7 @@ async function startServer() {
   app.post(
     '/api/admin/knowledge-ai-draft',
     rateLimitMiddleware,
-    requireAdminRole(['super_admin', 'research_admin']),
+    requireAdminRole(['super_admin']),
     async (req: AdminRequest, res: Response) => {
       try {
         const body = req.body as Record<string, unknown>;

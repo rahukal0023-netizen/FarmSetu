@@ -6,7 +6,6 @@ import {
   ArrowLeft,
   BarChart3,
   BookOpen,
-  Building2,
   CheckCircle2,
   Cpu,
   Database,
@@ -14,10 +13,12 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  Globe2,
   KeyRound,
   Lock,
   LogOut,
   Menu,
+  Newspaper,
   Plus,
   RefreshCw,
   ScrollText,
@@ -31,6 +32,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { BLOG_CATEGORIES, BLOG_CATEGORY_LABELS } from '../../data/farmingBlogs';
 import { INDIA_STATES_AND_UTS } from '../../data/indiaLocations';
 import {
   auth,
@@ -38,14 +40,15 @@ import {
   fetchAdminPortalCollections,
   fetchAdminTelemetryOnServer,
   generateKnowledgeDraftOnServer,
+  removeBlogArticle,
   removeKnowledgeEntry,
   removeResearchInsightByAdmin,
-  reviewRdAccessRequest,
   saveAdminUserBySuperAdmin,
   saveSystemSettingsBySuperAdmin,
   sendAdminPasswordReset,
   signInAdminWithEmail,
   signOutAdmin,
+  upsertBlogArticle,
   upsertKnowledgeEntry,
   verifyAdminSessionOnServer,
   type VerifiedAdminProfile,
@@ -55,9 +58,10 @@ import type {
   AdminRole,
   AdminUserDoc,
   AuditLogDoc,
+  BlogArticleDoc,
+  BlogCategory,
   FarmerRecordDoc,
   KnowledgeEntryDoc,
-  RdAccessRequestDoc,
   ResearchInsightDoc,
   SystemSettingsDoc,
 } from '../../types/farmsetu';
@@ -65,11 +69,11 @@ import { DailyTrendChart, HorizontalMetricBars, ProportionDonut } from './AdminC
 
 type AdminTab =
   | 'overview'
+  | 'blogs'
   | 'consultations'
-  | 'research'
+  | 'insights'
   | 'knowledge'
   | 'ai'
-  | 'partners'
   | 'admins'
   | 'settings'
   | 'audit';
@@ -81,6 +85,9 @@ interface ServerTelemetryPayload {
     diagnoseCalls: number;
     reportCalls: number;
     cropDiscoveryCalls: number;
+    askAssistantCalls?: number;
+    translateCalls?: number;
+    translateCacheHits?: number;
     weatherLookups: number;
     demoFallbackCalls: number;
     estimatedInputTokens: number;
@@ -91,6 +98,8 @@ interface ServerTelemetryPayload {
   rateLimit: { windowMs: number; maxRequestsPerIp: number };
   maxUploadBytes: number;
 }
+
+const MIN_COHORT_THRESHOLD = 10;
 
 const ROLE_LABELS: Record<AdminRole, string> = {
   super_admin: 'Super Admin',
@@ -163,7 +172,7 @@ export const AdminPortal: React.FC = () => {
 
   const [farmerRecords, setFarmerRecords] = useState<FarmerRecordDoc[]>([]);
   const [researchInsights, setResearchInsights] = useState<ResearchInsightDoc[]>([]);
-  const [rdRequests, setRdRequests] = useState<RdAccessRequestDoc[]>([]);
+  const [blogArticles, setBlogArticles] = useState<BlogArticleDoc[]>([]);
   const [knowledgeEntries, setKnowledgeEntries] = useState<KnowledgeEntryDoc[]>([]);
   const [adminUsers, setAdminUsers] = useState<AdminUserDoc[]>([]);
   const [systemSettings, setSystemSettings] = useState<SystemSettingsDoc | null>(null);
@@ -176,12 +185,33 @@ export const AdminPortal: React.FC = () => {
   const [consultTypeFilter, setConsultTypeFilter] = useState('');
   const [consultConsentFilter, setConsultConsentFilter] = useState<'all' | 'consented' | 'withdrawn' | 'private'>('all');
 
-  // Research Data Management Filters
+  // Super Admin Consent & Insights Filters
   const [resStateFilter, setResStateFilter] = useState('');
   const [resDistrictFilter, setResDistrictFilter] = useState('');
   const [resCropFilter, setResCropFilter] = useState('');
   const [resCategoryFilter, setResCategoryFilter] = useState('');
   const [exportingCsv, setExportingCsv] = useState(false);
+
+  // Blog CMS State
+  const [blogEditingId, setBlogEditingId] = useState<string | undefined>(undefined);
+  const [blogCategory, setBlogCategory] = useState<BlogCategory>('Organic farming');
+  const [blogStatus, setBlogStatus] = useState<'draft' | 'published' | 'archived'>('published');
+  const [blogPopular, setBlogPopular] = useState(false);
+  const [blogReadTime, setBlogReadTime] = useState(4);
+  const [blogSourceAttribution, setBlogSourceAttribution] = useState('ICAR / Krishi Vigyan Kendra');
+  const [blogSourceUrl, setBlogSourceUrl] = useState('');
+  const [blogTitleEn, setBlogTitleEn] = useState('');
+  const [blogSummaryEn, setBlogSummaryEn] = useState('');
+  const [blogBodyEn, setBlogBodyEn] = useState('');
+  const [blogTitleHi, setBlogTitleHi] = useState('');
+  const [blogSummaryHi, setBlogSummaryHi] = useState('');
+  const [blogBodyHi, setBlogBodyHi] = useState('');
+  const [blogTitleMr, setBlogTitleMr] = useState('');
+  const [blogSummaryMr, setBlogSummaryMr] = useState('');
+  const [blogBodyMr, setBlogBodyMr] = useState('');
+  const [blogSaving, setBlogSaving] = useState(false);
+  const [blogTranslating, setBlogTranslating] = useState(false);
+  const [blogStatusFilter, setBlogStatusFilter] = useState<'all' | 'published' | 'draft' | 'archived'>('all');
 
   // Knowledge Management Form
   const [kbStatusFilter, setKbStatusFilter] = useState<'all' | 'verified' | 'under_review' | 'outdated'>('all');
@@ -199,11 +229,11 @@ export const AdminPortal: React.FC = () => {
   const [aiDraftTopic, setAiDraftTopic] = useState('');
   const [aiDraftBusy, setAiDraftBusy] = useState(false);
 
-  // Admin Management Form (Super Admin)
+  // Admin Management Form (Single-Super-Admin Launch Policy)
   const [newAdminUid, setNewAdminUid] = useState('');
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [newAdminName, setNewAdminName] = useState('');
-  const [newAdminRole, setNewAdminRole] = useState<AdminRole>('research_admin');
+  const [newAdminRole, setNewAdminRole] = useState<AdminRole>('super_admin');
   const [savingAdminUser, setSavingAdminUser] = useState(false);
 
   // System Settings Form (Super Admin)
@@ -226,7 +256,7 @@ export const AdminPortal: React.FC = () => {
       ]);
       setFarmerRecords(collections.farmerRecords);
       setResearchInsights(collections.researchInsights);
-      setRdRequests(collections.rdRequests);
+      setBlogArticles(collections.blogArticles || []);
       setKnowledgeEntries(collections.knowledgeEntries);
       setAdminUsers(collections.adminUsers);
       setSystemSettings(collections.systemSettings);
@@ -429,6 +459,7 @@ export const AdminPortal: React.FC = () => {
 
     const toTopBars = (m: Map<string, number>, max = 7) =>
       Array.from(m.entries())
+        .filter(([, value]) => value >= MIN_COHORT_THRESHOLD)
         .sort((a, b) => b[1] - a[1])
         .slice(0, max)
         .map(([label, value]) => ({ label, value }));
@@ -436,8 +467,8 @@ export const AdminPortal: React.FC = () => {
     const totalDocsCount =
       farmerRecords.length +
       researchInsights.length +
+      blogArticles.length +
       knowledgeEntries.length +
-      rdRequests.length +
       adminUsers.length +
       auditLogs.length +
       (systemSettings ? 1 : 0);
@@ -445,8 +476,8 @@ export const AdminPortal: React.FC = () => {
     const storageFootprintBytes =
       estimateCollectionBytes(farmerRecords) +
       estimateCollectionBytes(researchInsights) +
+      estimateCollectionBytes(blogArticles) +
       estimateCollectionBytes(knowledgeEntries) +
-      estimateCollectionBytes(rdRequests) +
       estimateCollectionBytes(adminUsers) +
       estimateCollectionBytes(auditLogs);
 
@@ -492,8 +523,8 @@ export const AdminPortal: React.FC = () => {
     verifiedAdmin?.role,
     farmerRecords,
     researchInsights,
+    blogArticles,
     knowledgeEntries,
-    rdRequests,
     adminUsers,
     auditLogs,
     systemSettings,
@@ -525,6 +556,67 @@ export const AdminPortal: React.FC = () => {
       return true;
     });
   }, [researchInsights, resStateFilter, resDistrictFilter, resCropFilter, resCategoryFilter]);
+
+  // K-anonymity cohort aggregator (k >= 10 privacy guard with small-count anti-differencing)
+  const cohortPrivacySummary = useMemo(() => {
+    const groups = new Map<
+      string,
+      {
+        state: string;
+        district: string;
+        crop: string;
+        category: string;
+        count: number;
+        resolvedCount: number;
+      }
+    >();
+
+    for (const r of filteredResearchInsights) {
+      const key = `${r.state}|${r.district}|${r.crop}|${r.category}`;
+      const existing = groups.get(key) || {
+        state: r.state,
+        district: r.district,
+        crop: r.crop,
+        category: r.category,
+        count: 0,
+        resolvedCount: 0,
+      };
+      existing.count += 1;
+      if (r.outcomeStatus === 'resolved' || r.outcomeStatus === 'implemented') {
+        existing.resolvedCount += 1;
+      }
+      groups.set(key, existing);
+    }
+
+    const visibleCohorts: Array<{
+      state: string;
+      district: string;
+      crop: string;
+      category: string;
+      count: number;
+      resolvedCount: number;
+    }> = [];
+    let hasSuppressedCohorts = false;
+
+    for (const g of groups.values()) {
+      if (g.count >= MIN_COHORT_THRESHOLD) {
+        visibleCohorts.push(g);
+      } else {
+        hasSuppressedCohorts = true;
+      }
+    }
+
+    visibleCohorts.sort((a, b) => b.count - a.count);
+    const belowThresholdFiltered =
+      filteredResearchInsights.length > 0 && filteredResearchInsights.length < MIN_COHORT_THRESHOLD;
+
+    return { visibleCohorts, hasSuppressedCohorts, belowThresholdFiltered };
+  }, [filteredResearchInsights]);
+
+  const filteredBlogs = useMemo(() => {
+    if (blogStatusFilter === 'all') return blogArticles;
+    return blogArticles.filter((b) => b.status === blogStatusFilter);
+  }, [blogArticles, blogStatusFilter]);
 
   const filteredKnowledge = useMemo(() => {
     if (kbStatusFilter === 'all') return knowledgeEntries;
@@ -564,7 +656,7 @@ export const AdminPortal: React.FC = () => {
       URL.revokeObjectURL(url);
       setActionNotice({
         type: 'ok',
-        text: `Exported ${res.recordCount} anonymised research records (audit log recorded on server).`,
+        text: `Exported ${res.cohortCount ?? 0} privacy-safe cohorts (${res.recordCount} records, n >= ${res.minCohortThreshold ?? MIN_COHORT_THRESHOLD}${res.suppressedSmallCohorts ? '; cohorts < 10 suppressed' : ''}). Audit log recorded on server.`,
       });
       if (verifiedAdmin) await loadAllAdminData(firebaseUser, verifiedAdmin);
     } catch (err) {
@@ -705,25 +797,128 @@ export const AdminPortal: React.FC = () => {
     }
   };
 
-  const handleRdDecision = async (
-    requestId: string,
-    decision: 'under_review' | 'approved' | 'rejected'
-  ) => {
-    if (!firebaseUser || !verifiedAdmin) return;
+  const resetBlogForm = () => {
+    setBlogEditingId(undefined);
+    setBlogCategory('Organic farming');
+    setBlogStatus('published');
+    setBlogPopular(false);
+    setBlogReadTime(4);
+    setBlogSourceAttribution('ICAR / Krishi Vigyan Kendra');
+    setBlogSourceUrl('');
+    setBlogTitleEn('');
+    setBlogSummaryEn('');
+    setBlogBodyEn('');
+    setBlogTitleHi('');
+    setBlogSummaryHi('');
+    setBlogBodyHi('');
+    setBlogTitleMr('');
+    setBlogSummaryMr('');
+    setBlogBodyMr('');
+  };
+
+  const handleAutoTranslateBlog = async () => {
+    if (!blogTitleEn.trim() || !blogSummaryEn.trim() || !blogBodyEn.trim()) {
+      setActionNotice({
+        type: 'err',
+        text: 'Enter the English Title, Summary, and Article Body first before auto-drafting Hindi & Marathi.',
+      });
+      return;
+    }
+    setBlogTranslating(true);
+    setActionNotice(null);
     try {
-      await reviewRdAccessRequest({
-        requestId,
-        decision,
+      const texts = [blogTitleEn.trim(), blogSummaryEn.trim(), blogBodyEn.trim()];
+      const [hiResp, mrResp] = await Promise.all([
+        fetch('/api/translate-batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ targetLanguage: 'hi', texts }),
+        }).then((r) => r.json()),
+        fetch('/api/translate-batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ targetLanguage: 'mr', texts }),
+        }).then((r) => r.json()),
+      ]);
+
+      const hiMap = hiResp?.translations;
+      if (hiMap && typeof hiMap === 'object' && !Array.isArray(hiMap) && !hiResp.fallback) {
+        if (hiMap[texts[0]]) setBlogTitleHi(String(hiMap[texts[0]]));
+        if (hiMap[texts[1]]) setBlogSummaryHi(String(hiMap[texts[1]]));
+        if (hiMap[texts[2]]) setBlogBodyHi(String(hiMap[texts[2]]));
+      }
+
+      const mrMap = mrResp?.translations;
+      if (mrMap && typeof mrMap === 'object' && !Array.isArray(mrMap) && !mrResp.fallback) {
+        if (mrMap[texts[0]]) setBlogTitleMr(String(mrMap[texts[0]]));
+        if (mrMap[texts[1]]) setBlogSummaryMr(String(mrMap[texts[1]]));
+        if (mrMap[texts[2]]) setBlogBodyMr(String(mrMap[texts[2]]));
+      }
+
+      setActionNotice({
+        type: hiResp?.fallback || mrResp?.fallback ? 'err' : 'ok',
+        text:
+          hiResp?.fallback || mrResp?.fallback
+            ? 'Server AI translation fallback triggered—check GEMINI_API_KEY or enter translations manually.'
+            : 'Hindi & Marathi drafts generated via cached AI translator. Review accuracy before publishing.',
+      });
+    } catch (err) {
+      setActionNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to auto-translate article.',
+      });
+    } finally {
+      setBlogTranslating(false);
+    }
+  };
+
+  const handleSaveBlogArticle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseUser || !verifiedAdmin) return;
+    setBlogSaving(true);
+    setActionNotice(null);
+    try {
+      await upsertBlogArticle({
+        articleId: blogEditingId,
+        category: blogCategory,
+        status: blogStatus,
+        isPopular: blogPopular,
+        readTimeMinutes: Math.max(1, Math.min(30, Number(blogReadTime) || 4)),
+        sourceAttribution: blogSourceAttribution.trim() || 'ICAR / KVK',
+        sourceUrl: blogSourceUrl.trim() || undefined,
+        title: blogTitleEn.trim(),
+        summary: blogSummaryEn.trim(),
+        content: blogBodyEn.trim(),
+        titleHi: blogTitleHi.trim() || undefined,
+        summaryHi: blogSummaryHi.trim() || undefined,
+        contentHi: blogBodyHi.trim() || undefined,
+        titleMr: blogTitleMr.trim() || undefined,
+        summaryMr: blogSummaryMr.trim() || undefined,
+        contentMr: blogBodyMr.trim() || undefined,
         actorEmail: verifiedAdmin.email,
         actorRole: verifiedAdmin.role,
       });
-      setActionNotice({ type: 'ok', text: `R&D request updated to ${decision}.` });
+      resetBlogForm();
+      setActionNotice({ type: 'ok', text: 'Farmer knowledge article saved and audit logged.' });
       await loadAllAdminData(firebaseUser, verifiedAdmin);
     } catch (err) {
       setActionNotice({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Unable to update R&D partner request.',
+        text: err instanceof Error ? err.message : 'Unable to save blog article.',
       });
+    } finally {
+      setBlogSaving(false);
+    }
+  };
+
+  const handleDeleteBlogArticle = async (articleId: string) => {
+    if (!firebaseUser || !verifiedAdmin) return;
+    try {
+      await removeBlogArticle(articleId, verifiedAdmin.email, verifiedAdmin.role);
+      setActionNotice({ type: 'ok', text: 'Article deleted and audit logged.' });
+      await loadAllAdminData(firebaseUser, verifiedAdmin);
+    } catch (err) {
+      setActionNotice({ type: 'err', text: err instanceof Error ? err.message : 'Delete failed.' });
     }
   };
 
@@ -977,21 +1172,29 @@ export const AdminPortal: React.FC = () => {
     );
   }
 
-  // --- Authenticated Admin Workspace ---
+  // --- Authenticated Admin Workspace (Single-Super-Admin Launch Lock) ---
   const role = verifiedAdmin.role;
   const isSuperAdmin = role === 'super_admin';
-  const canVerifyKnowledge = role === 'super_admin' || role === 'research_admin';
-  const canEditKnowledge = role === 'super_admin' || role === 'research_admin' || role === 'support_admin';
-  const canExportCsv = role === 'super_admin' || role === 'research_admin' || role === 'data_analyst';
-  const canViewConsultations = role !== 'data_analyst';
+  const canEditBlogs = isSuperAdmin;
+  const canVerifyKnowledge = isSuperAdmin;
+  const canEditKnowledge = isSuperAdmin;
+  const canViewConsultations = isSuperAdmin;
 
   const navItems: Array<{ id: AdminTab; label: string; icon: React.ReactNode }> = [
     { id: 'overview', label: 'Overview Dashboard', icon: <BarChart3 className="w-4 h-4" /> },
+    { id: 'blogs', label: 'Blogs & Articles CMS', icon: <Newspaper className="w-4 h-4" /> },
     { id: 'consultations', label: 'Farmer Consultations', icon: <Activity className="w-4 h-4" /> },
-    { id: 'research', label: 'Research Data', icon: <Database className="w-4 h-4" /> },
+    ...(isSuperAdmin
+      ? [
+          {
+            id: 'insights' as const,
+            label: 'Consent & Aggregated Insights',
+            icon: <Database className="w-4 h-4" />,
+          },
+        ]
+      : []),
     { id: 'knowledge', label: 'Knowledge Base', icon: <BookOpen className="w-4 h-4" /> },
-    { id: 'ai', label: 'AI Performance', icon: <Cpu className="w-4 h-4" /> },
-    { id: 'partners', label: 'Partner Management', icon: <Building2 className="w-4 h-4" /> },
+    { id: 'ai', label: 'AI Performance & Cost', icon: <Cpu className="w-4 h-4" /> },
     { id: 'admins', label: 'Administrators', icon: <Users className="w-4 h-4" /> },
     { id: 'settings', label: 'System Settings', icon: <Settings className="w-4 h-4" /> },
     { id: 'audit', label: 'Audit Logs', icon: <ScrollText className="w-4 h-4" /> },
@@ -1290,13 +1493,317 @@ export const AdminPortal: React.FC = () => {
                       </span>
                     </div>
                     <div className="flex justify-between py-1">
-                      <span className="text-[#4E5D52]">Pending R&amp;D Partner Requests</span>
+                      <span className="text-[#4E5D52]">Published Knowledge Blogs</span>
                       <span className="font-mono-tabular font-semibold">
-                        {rdRequests.filter((r) => r.status === 'pending' || r.status === 'under_review').length}
+                        {blogArticles.filter((b) => b.status === 'published').length} / {blogArticles.length}
                       </span>
                     </div>
                   </div>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* 2. BLOG & ARTICLE CMS */}
+          {activeTab === 'blogs' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {canEditBlogs && (
+                <div className="lg:col-span-5 bg-white border border-[#DCE2D7] rounded-2xl p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-bold text-[#18291E]">
+                      {blogEditingId ? 'Edit Knowledge Blog Article' : 'Publish New Knowledge Article'}
+                    </h2>
+                    {blogEditingId && (
+                      <button
+                        type="button"
+                        onClick={resetBlogForm}
+                        className="text-xs text-[#166534] underline cursor-pointer"
+                      >
+                        New Article
+                      </button>
+                    )}
+                  </div>
+
+                  <form onSubmit={handleSaveBlogArticle} className="space-y-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold text-[#3B4C40] mb-1">Category (12 Topics) *</label>
+                        <select
+                          value={blogCategory}
+                          onChange={(e) => setBlogCategory(e.target.value as BlogCategory)}
+                          className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5]"
+                        >
+                          {BLOG_CATEGORIES.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {BLOG_CATEGORY_LABELS[cat].en}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-[#3B4C40] mb-1">Publication Status</label>
+                        <select
+                          value={blogStatus}
+                          onChange={(e) => setBlogStatus(e.target.value as 'draft' | 'published' | 'archived')}
+                          className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5]"
+                        >
+                          <option value="published">Published (Live on Site)</option>
+                          <option value="draft">Draft</option>
+                          <option value="archived">Archived</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold text-[#3B4C40] mb-1">Read Time (Mins)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={30}
+                          value={blogReadTime}
+                          onChange={(e) => setBlogReadTime(Number(e.target.value))}
+                          className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] font-mono-tabular"
+                        />
+                      </div>
+                      <div className="flex items-center gap-2 pt-5">
+                        <input
+                          id="blog-popular"
+                          type="checkbox"
+                          checked={blogPopular}
+                          onChange={(e) => setBlogPopular(e.target.checked)}
+                          className="w-4 h-4 accent-[#166534]"
+                        />
+                        <label htmlFor="blog-popular" className="font-medium text-[#18291E] cursor-pointer">
+                          Mark as Popular Guide
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold text-[#3B4C40] mb-1">Source Attribution *</label>
+                        <input
+                          type="text"
+                          required
+                          value={blogSourceAttribution}
+                          onChange={(e) => setBlogSourceAttribution(e.target.value)}
+                          placeholder="e.g. ICAR-NBSS&LUP / KVK"
+                          className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-[#3B4C40] mb-1">Official Source URL</label>
+                        <input
+                          type="url"
+                          value={blogSourceUrl}
+                          onChange={(e) => setBlogSourceUrl(e.target.value)}
+                          placeholder="https://icar.org.in/..."
+                          className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl bg-[#FAF9F5] border border-[#ECEFE8] p-3 space-y-2.5">
+                      <p className="font-semibold text-[#18291E]">English Version (Required)</p>
+                      <input
+                        type="text"
+                        required
+                        value={blogTitleEn}
+                        onChange={(e) => setBlogTitleEn(e.target.value)}
+                        placeholder="English article headline..."
+                        className="w-full min-h-[38px] px-3 rounded-lg border border-[#CED6C8] bg-white"
+                      />
+                      <textarea
+                        rows={2}
+                        required
+                        value={blogSummaryEn}
+                        onChange={(e) => setBlogSummaryEn(e.target.value)}
+                        placeholder="Short farmer-friendly summary..."
+                        className="w-full p-2.5 rounded-lg border border-[#CED6C8] bg-white"
+                      />
+                      <textarea
+                        rows={4}
+                        required
+                        value={blogBodyEn}
+                        onChange={(e) => setBlogBodyEn(e.target.value)}
+                        placeholder="Full practical article steps & ICAR notes (no fabricated yield claims)..."
+                        className="w-full p-2.5 rounded-lg border border-[#CED6C8] bg-white"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 rounded-xl bg-[#F2F4EF] border border-[#DCE2D7] p-3">
+                      <span className="text-[11px] text-[#3B4C40] flex items-center gap-1.5">
+                        <Globe2 className="w-3.5 h-3.5 text-[#166534] shrink-0" />
+                        Generate Hindi &amp; Marathi drafts using cached AI translation
+                      </span>
+                      <button
+                        type="button"
+                        disabled={blogTranslating}
+                        onClick={handleAutoTranslateBlog}
+                        className="px-3 py-1.5 rounded-lg bg-[#166534] text-white font-semibold hover:bg-[#14532D] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                      >
+                        {blogTranslating ? 'Translating...' : 'Auto-Draft HI & MR'}
+                      </button>
+                    </div>
+
+                    <div className="rounded-xl bg-[#FAF9F5] border border-[#ECEFE8] p-3 space-y-2">
+                      <p className="font-semibold text-[#18291E]">Hindi Version (हिंदी - Optional)</p>
+                      <input
+                        type="text"
+                        value={blogTitleHi}
+                        onChange={(e) => setBlogTitleHi(e.target.value)}
+                        placeholder="हिंदी शीर्षक..."
+                        className="w-full min-h-[36px] px-3 rounded-lg border border-[#CED6C8] bg-white"
+                      />
+                      <textarea
+                        rows={2}
+                        value={blogSummaryHi}
+                        onChange={(e) => setBlogSummaryHi(e.target.value)}
+                        placeholder="हिंदी सारांश..."
+                        className="w-full p-2 rounded-lg border border-[#CED6C8] bg-white"
+                      />
+                      <textarea
+                        rows={3}
+                        value={blogBodyHi}
+                        onChange={(e) => setBlogBodyHi(e.target.value)}
+                        placeholder="पूरा लेख हिंदी में..."
+                        className="w-full p-2 rounded-lg border border-[#CED6C8] bg-white"
+                      />
+                    </div>
+
+                    <div className="rounded-xl bg-[#FAF9F5] border border-[#ECEFE8] p-3 space-y-2">
+                      <p className="font-semibold text-[#18291E]">Marathi Version (मराठी - Optional)</p>
+                      <input
+                        type="text"
+                        value={blogTitleMr}
+                        onChange={(e) => setBlogTitleMr(e.target.value)}
+                        placeholder="मराठी शीर्षक..."
+                        className="w-full min-h-[36px] px-3 rounded-lg border border-[#CED6C8] bg-white"
+                      />
+                      <textarea
+                        rows={2}
+                        value={blogSummaryMr}
+                        onChange={(e) => setBlogSummaryMr(e.target.value)}
+                        placeholder="मराठी सारांश..."
+                        className="w-full p-2 rounded-lg border border-[#CED6C8] bg-white"
+                      />
+                      <textarea
+                        rows={3}
+                        value={blogBodyMr}
+                        onChange={(e) => setBlogBodyMr(e.target.value)}
+                        placeholder="संपूर्ण लेख मराठीत..."
+                        className="w-full p-2 rounded-lg border border-[#CED6C8] bg-white"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={blogSaving}
+                      className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-[#166534] text-white font-semibold hover:bg-[#14532D] disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>{blogSaving ? 'Saving Article...' : blogEditingId ? 'Update Article' : 'Save & Publish Article'}</span>
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              <div className={`${canEditBlogs ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-4`}>
+                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-[#18291E]">
+                      Published &amp; Draft Farming Blogs ({filteredBlogs.length})
+                    </h2>
+                    <p className="text-xs text-[#4E5D52]">
+                      Articles marked <strong>Published</strong> appear live alongside the 12 curated ICAR/KVK farmer guides.
+                    </p>
+                  </div>
+                  <select
+                    value={blogStatusFilter}
+                    onChange={(e) => setBlogStatusFilter(e.target.value as 'all' | 'published' | 'draft' | 'archived')}
+                    className="min-h-[38px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-xs"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="published">Published</option>
+                    <option value="draft">Draft</option>
+                    <option value="archived">Archived</option>
+                  </select>
+                </div>
+
+                {filteredBlogs.length === 0 ? (
+                  <div className="bg-white border border-[#DCE2D7] rounded-2xl p-8 text-center text-xs text-[#4E5D52]">
+                    No custom CMS articles saved yet. Use the editor to publish multilingual farming guides.
+                  </div>
+                ) : (
+                  filteredBlogs.map((art) => (
+                    <article key={art.articleId} className="bg-white border border-[#DCE2D7] rounded-2xl p-5 space-y-2.5">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <p className="text-[11px] font-semibold text-[#166534]">
+                            {art.category} · {art.readTimeMinutes} min read · {art.sourceAttribution}
+                            {art.isPopular ? ' · Popular' : ''}
+                          </p>
+                          <h3 className="text-sm font-bold text-[#18291E]">{art.title}</h3>
+                        </div>
+                        <span
+                          className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg ${
+                            art.status === 'published'
+                              ? 'bg-[#DCFCE7] text-[#166534]'
+                              : art.status === 'archived'
+                              ? 'bg-[#FEE2E2] text-[#991B1B]'
+                              : 'bg-[#FEF3C7] text-[#92400E]'
+                          }`}
+                        >
+                          {art.status.toUpperCase()}
+                        </span>
+                      </div>
+
+                      <p className="text-xs text-[#3B4C40] leading-relaxed">{art.summary}</p>
+                      <p className="text-[11px] text-[#4E5D52]">
+                        Languages: EN{art.titleHi ? ' · HI' : ''}{art.titleMr ? ' · MR' : ''} · Updated {formatDateTime(art.updatedAt)}
+                      </p>
+
+                      {canEditBlogs && (
+                        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#ECEFE8]">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBlogEditingId(art.articleId);
+                              setBlogCategory(art.category);
+                              setBlogStatus(art.status);
+                              setBlogPopular(art.isPopular);
+                              setBlogReadTime(art.readTimeMinutes);
+                              setBlogSourceAttribution(art.sourceAttribution);
+                              setBlogSourceUrl(art.sourceUrl || '');
+                              setBlogTitleEn(art.title);
+                              setBlogSummaryEn(art.summary);
+                              setBlogBodyEn(art.content);
+                              setBlogTitleHi(art.titleHi || '');
+                              setBlogSummaryHi(art.summaryHi || '');
+                              setBlogBodyHi(art.contentHi || '');
+                              setBlogTitleMr(art.titleMr || '');
+                              setBlogSummaryMr(art.summaryMr || '');
+                              setBlogBodyMr(art.contentMr || '');
+                            }}
+                            className="px-3 py-1.5 rounded-lg border border-[#CED6C8] text-xs font-medium text-[#18291E] hover:bg-[#F2F4EF] cursor-pointer"
+                          >
+                            Edit Article
+                          </button>
+                          {isSuperAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteBlogArticle(art.articleId)}
+                              className="px-3 py-1.5 rounded-lg text-xs font-medium text-[#991B1B] hover:bg-[#FEF2F2] cursor-pointer ml-auto"
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  ))
+                )}
               </div>
             </div>
           )}
@@ -1455,31 +1962,52 @@ export const AdminPortal: React.FC = () => {
             </div>
           )}
 
-          {/* 3. RESEARCH DATA MANAGEMENT (LAYER B) */}
-          {activeTab === 'research' && (
+          {/* 3. SUPER-ADMIN-ONLY CONSENT & AGGREGATED INSIGHTS */}
+          {activeTab === 'insights' && isSuperAdmin && (
             <div className="space-y-5">
               <div className="bg-white border border-[#DCE2D7] rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <h2 className="text-base font-bold text-[#18291E]">
-                    Consent-Verified Anonymised Research Dataset (Layer B)
+                    Super-Admin Consent &amp; Aggregated Insights Governance
                   </h2>
                   <p className="text-xs text-[#4E5D52]">
-                    Strictly separated from farmer PII (<code>isAnonymised == true && containsPii == false</code>). Exports are server-verified and logged in <code>audit_logs</code>.
+                    Strictly restricted to <strong>Super Admin</strong>. Cohorts with fewer than <strong>{MIN_COHORT_THRESHOLD} records</strong> are suppressed from aggregate breakdowns to prevent small-area re-identification. Zero PII is exposed.
                   </p>
                 </div>
-                {canExportCsv && (
-                  <button
-                    type="button"
-                    disabled={exportingCsv}
-                    onClick={handleServerCsvExport}
-                    className="min-h-[42px] px-4 py-2 rounded-xl bg-[#166534] text-white text-xs font-semibold hover:bg-[#14532D] disabled:opacity-60 inline-flex items-center gap-2 shrink-0 cursor-pointer"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>{exportingCsv ? 'Exporting CSV...' : 'Export Approved CSV (Server Verified)'}</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={exportingCsv}
+                  onClick={handleServerCsvExport}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-[#166534] text-white text-xs font-semibold hover:bg-[#14532D] disabled:opacity-60 inline-flex items-center gap-2 shrink-0 cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>{exportingCsv ? 'Exporting CSV...' : 'Export Approved CSV (Super Admin)'}</span>
+                </button>
               </div>
 
+              {/* Consent Status Summary Strip */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-4 space-y-1">
+                  <p className="text-xs text-[#4E5D52]">Explicit Consent Opt-Ins</p>
+                  <p className="text-2xl font-bold font-mono-tabular text-[#166534]">
+                    {analytics.consentedCount}
+                  </p>
+                </div>
+                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-4 space-y-1">
+                  <p className="text-xs text-[#4E5D52]">Private / Non-Consented Consultations</p>
+                  <p className="text-2xl font-bold font-mono-tabular text-[#18291E]">
+                    {analytics.privateOnlyCount}
+                  </p>
+                </div>
+                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-4 space-y-1">
+                  <p className="text-xs text-[#4E5D52]">Consent Withdrawn / Erased</p>
+                  <p className="text-2xl font-bold font-mono-tabular text-[#B91C1C]">
+                    {analytics.withdrawnCount}
+                  </p>
+                </div>
+              </div>
+
+              {/* Filters */}
               <div className="bg-white border border-[#DCE2D7] rounded-2xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <select
                   value={resStateFilter}
@@ -1522,11 +2050,69 @@ export const AdminPortal: React.FC = () => {
                 </select>
               </div>
 
+              {/* K >= 10 Thresholded Cohort Breakdown */}
+              <div className="bg-white border border-[#DCE2D7] rounded-2xl overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-[#ECEFE8] flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-[#18291E] flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-[#166534]" />
+                    Privacy-Preserving Aggregate Cohorts (n &ge; {MIN_COHORT_THRESHOLD})
+                  </span>
+                  {cohortPrivacySummary.hasSuppressedCohorts && (
+                    <span className="text-xs text-[#92400E]">
+                      Small cohorts (&lt; {MIN_COHORT_THRESHOLD} records) suppressed to prevent small-area re-identification and differencing
+                    </span>
+                  )}
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-[#FAF9F5] border-b border-[#ECEFE8] text-[#4E5D52]">
+                        <th className="py-2.5 px-4 font-semibold">State / District</th>
+                        <th className="py-2.5 px-4 font-semibold">Crop &amp; Category</th>
+                        <th className="py-2.5 px-4 font-semibold">Consented Cohort Size</th>
+                        <th className="py-2.5 px-4 font-semibold">Positive / Resolved Outcomes</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#ECEFE8]">
+                      {cohortPrivacySummary.visibleCohorts.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="py-6 text-center text-[#4E5D52]">
+                            No cohort currently meets the minimum n &ge; {MIN_COHORT_THRESHOLD} privacy threshold under active filters.
+                          </td>
+                        </tr>
+                      ) : (
+                        cohortPrivacySummary.visibleCohorts.map((coh, idx) => (
+                          <tr key={idx} className="hover:bg-[#FAF9F5]">
+                            <td className="py-3 px-4">
+                              <span className="font-medium text-[#18291E]">{coh.district}</span>, {coh.state}
+                            </td>
+                            <td className="py-3 px-4">
+                              <span className="font-medium text-[#18291E]">{coh.crop}</span> · {coh.category}
+                            </td>
+                            <td className="py-3 px-4 font-mono-tabular font-semibold text-[#166534]">
+                              {coh.count}
+                            </td>
+                            <td className="py-3 px-4 font-mono-tabular text-[#3B4C40]">
+                              {coh.resolvedCount} / {coh.count}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Underlying Anonymised Record Curation */}
               <div className="bg-white border border-[#DCE2D7] rounded-2xl overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-[#ECEFE8] flex items-center justify-between">
                   <span className="text-sm font-semibold text-[#18291E] flex items-center gap-2">
                     <FileSpreadsheet className="w-4 h-4 text-[#166534]" />
-                    Filtered Anonymised Records ({filteredResearchInsights.length})
+                    Consent-Verified Anonymised Ledger (
+                    {cohortPrivacySummary.belowThresholdFiltered
+                      ? `< ${MIN_COHORT_THRESHOLD} suppressed`
+                      : filteredResearchInsights.length}
+                    )
                   </span>
                 </div>
                 <div className="overflow-x-auto">
@@ -1538,11 +2124,17 @@ export const AdminPortal: React.FC = () => {
                         <th className="py-2.5 px-4 font-semibold">Primary Issue</th>
                         <th className="py-2.5 px-4 font-semibold">Solution &amp; Outcome</th>
                         <th className="py-2.5 px-4 font-semibold">Date</th>
-                        {canVerifyKnowledge && <th className="py-2.5 px-4 font-semibold">Curate</th>}
+                        <th className="py-2.5 px-4 font-semibold">Delete</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#ECEFE8]">
-                      {filteredResearchInsights.length === 0 ? (
+                      {cohortPrivacySummary.belowThresholdFiltered ? (
+                        <tr>
+                          <td colSpan={6} className="py-8 text-center text-[#92400E] bg-[#FFFBEB]">
+                            Filtered selection matches fewer than {MIN_COHORT_THRESHOLD} records and is suppressed to prevent differencing attacks. Broaden filters to inspect records.
+                          </td>
+                        </tr>
+                      ) : filteredResearchInsights.length === 0 ? (
                         <tr>
                           <td colSpan={6} className="py-8 text-center text-[#4E5D52]">
                             No anonymised records match the current filters.
@@ -1569,18 +2161,16 @@ export const AdminPortal: React.FC = () => {
                             <td className="py-3 px-4 font-mono-tabular text-[#4E5D52] whitespace-nowrap">
                               {formatDateTime(ins.createdAt)}
                             </td>
-                            {canVerifyKnowledge && (
-                              <td className="py-3 px-4">
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteInsight(ins.insightId)}
-                                  title="Delete insight during dataset curation"
-                                  className="p-1.5 rounded-lg text-[#991B1B] hover:bg-[#FEF2F2] cursor-pointer"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </td>
-                            )}
+                            <td className="py-3 px-4">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteInsight(ins.insightId)}
+                                title="Delete insight during governance review"
+                                className="p-1.5 rounded-lg text-[#991B1B] hover:bg-[#FEF2F2] cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </td>
                           </tr>
                         ))
                       )}
@@ -1901,14 +2491,23 @@ export const AdminPortal: React.FC = () => {
           {/* 5. AI PERFORMANCE & EVALUATION */}
           {activeTab === 'ai' && (
             <div className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="bg-white border border-[#DCE2D7] rounded-2xl p-5 space-y-1">
-                  <p className="text-xs text-[#4E5D52]">Live Multimodal AI Requests</p>
+                  <p className="text-xs text-[#4E5D52]">Live Multimodal &amp; Q&amp;A AI Calls</p>
                   <p className="text-2xl font-bold font-mono-tabular text-[#18291E]">
                     {telemetry?.usage.totalAiRequests ?? 0}
                   </p>
                   <p className="text-xs text-[#4E5D52] font-mono-tabular">
-                    Diagnose: {telemetry?.usage.diagnoseCalls ?? 0} · Reports: {telemetry?.usage.reportCalls ?? 0} · Crops: {telemetry?.usage.cropDiscoveryCalls ?? 0}
+                    Diagnose: {telemetry?.usage.diagnoseCalls ?? 0} · Ask AI: {telemetry?.usage.askAssistantCalls ?? 0} · Reports: {telemetry?.usage.reportCalls ?? 0}
+                  </p>
+                </div>
+                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-5 space-y-1">
+                  <p className="text-xs text-[#4E5D52]">Cached Translation Calls</p>
+                  <p className="text-2xl font-bold font-mono-tabular text-[#18291E]">
+                    {telemetry?.usage.translateCalls ?? 0}
+                  </p>
+                  <p className="text-xs text-[#166534] font-mono-tabular">
+                    Cache Hits Saved: {telemetry?.usage.translateCacheHits ?? 0}
                   </p>
                 </div>
                 <div className="bg-white border border-[#DCE2D7] rounded-2xl p-5 space-y-1">
@@ -1926,7 +2525,7 @@ export const AdminPortal: React.FC = () => {
                     {analytics.feedbackSuccessRate}%
                   </p>
                   <p className="text-xs text-[#4E5D52]">
-                    Based on {analytics.feedbackProvided} post-treatment field follow-ups
+                    Based on {analytics.feedbackProvided} post-treatment follow-ups
                   </p>
                 </div>
               </div>
@@ -1974,119 +2573,7 @@ export const AdminPortal: React.FC = () => {
             </div>
           )}
 
-          {/* 6. R&D PARTNER MANAGEMENT */}
-          {activeTab === 'partners' && (
-            <div className="space-y-4">
-              <div className="bg-white border border-[#DCE2D7] rounded-2xl p-5 space-y-1">
-                <h2 className="text-base font-bold text-[#18291E]">
-                  R&amp;D Partner Dataset Access Governance ({rdRequests.length})
-                </h2>
-                <p className="text-xs text-[#4E5D52]">
-                  Research Administrators can mark requests <strong>Under Review</strong>. Final <strong>Approval</strong> or <strong>Rejection</strong> requires a <strong>Super Admin</strong>.
-                </p>
-              </div>
 
-              {rdRequests.length === 0 ? (
-                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-8 text-center text-xs text-[#4E5D52]">
-                  No research partner applications submitted yet.
-                </div>
-              ) : (
-                rdRequests.map((req) => (
-                  <article
-                    key={req.requestId}
-                    className="bg-white border border-[#DCE2D7] rounded-2xl p-5 space-y-3"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <p className="text-xs font-semibold text-[#166534]">{req.organisationType}</p>
-                        <h3 className="text-base font-bold text-[#18291E]">{req.organisationName}</h3>
-                        <p className="text-xs text-[#4E5D52]">
-                          {req.contactName} ({req.contactEmail}) · Regions: {req.targetRegions}
-                        </p>
-                      </div>
-                      <span
-                        className={`text-xs font-semibold px-2.5 py-1 rounded-lg ${
-                          req.status === 'approved'
-                            ? 'bg-[#DCFCE7] text-[#166534]'
-                            : req.status === 'rejected'
-                            ? 'bg-[#FEE2E2] text-[#991B1B]'
-                            : req.status === 'under_review'
-                            ? 'bg-[#DBEAFE] text-[#1E40AF]'
-                            : 'bg-[#FEF3C7] text-[#92400E]'
-                        }`}
-                      >
-                        {req.status.replace('_', ' ').toUpperCase()}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs bg-[#FAF9F5] border border-[#ECEFE8] rounded-xl p-3.5">
-                      <p>
-                        <strong>Requested Dataset:</strong> {req.requestedDataset || 'Anonymised Layer B Insights'}
-                      </p>
-                      <p>
-                        <strong>Data Protection Agreement:</strong>{' '}
-                        {req.agreedToEthicsCharter ? 'Signed Non-PII Ethics Charter' : 'Missing'}
-                      </p>
-                      <p className="md:col-span-2">
-                        <strong>Research Purpose:</strong> {req.researchPurpose}
-                      </p>
-                      {req.intendedUse && (
-                        <p className="md:col-span-2">
-                          <strong>Intended Use:</strong> {req.intendedUse}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#ECEFE8] text-xs">
-                      <span className="text-[#4E5D52] font-mono-tabular">
-                        Submitted: {formatDateTime(req.createdAt)}
-                        {req.approvedBySuperAdmin ? ` · Super Admin: ${req.approvedBySuperAdmin}` : ''}
-                      </span>
-
-                      <div className="flex flex-wrap gap-2">
-                        {role === 'research_admin' && req.status === 'pending' && (
-                          <button
-                            type="button"
-                            onClick={() => handleRdDecision(req.requestId, 'under_review')}
-                            className="px-3 py-1.5 rounded-lg bg-[#1E40AF] text-white font-semibold cursor-pointer"
-                          >
-                            Mark Under Review
-                          </button>
-                        )}
-                        {isSuperAdmin && (
-                          <>
-                            {req.status === 'pending' && (
-                              <button
-                                type="button"
-                                onClick={() => handleRdDecision(req.requestId, 'under_review')}
-                                className="px-3 py-1.5 rounded-lg border border-[#CED6C8] text-[#18291E] font-medium cursor-pointer"
-                              >
-                                Under Review
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleRdDecision(req.requestId, 'approved')}
-                              className="px-3 py-1.5 rounded-lg bg-[#166534] text-white font-semibold cursor-pointer"
-                            >
-                              Approve Access
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleRdDecision(req.requestId, 'rejected')}
-                              className="px-3 py-1.5 rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#991B1B] font-semibold cursor-pointer"
-                            >
-                              Reject
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </article>
-                ))
-              )}
-            </div>
-          )}
 
           {/* 7. ADMINISTRATOR MANAGEMENT */}
           {activeTab === 'admins' && (
@@ -2140,11 +2627,20 @@ export const AdminPortal: React.FC = () => {
                         onChange={(e) => setNewAdminRole(e.target.value as AdminRole)}
                         className="w-full min-h-[40px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5]"
                       >
-                        <option value="research_admin">Research Administrator</option>
-                        <option value="data_analyst">Data Analyst (Layer B only)</option>
-                        <option value="support_admin">Support Administrator</option>
-                        <option value="super_admin">Super Admin</option>
+                        <option value="super_admin">Super Admin (Active at Launch)</option>
+                        <option value="research_admin" disabled>
+                          Research Administrator (Disabled at Launch)
+                        </option>
+                        <option value="data_analyst" disabled>
+                          Data Analyst (Disabled at Launch)
+                        </option>
+                        <option value="support_admin" disabled>
+                          Support Administrator (Disabled at Launch)
+                        </option>
                       </select>
+                      <p className="text-[11px] text-[#4E5D52] mt-1">
+                        Single-Super-Admin launch policy is active; secondary roles remain locked until explicitly enabled.
+                      </p>
                     </div>
                     <button
                       type="submit"
@@ -2196,9 +2692,15 @@ export const AdminPortal: React.FC = () => {
                               className="min-h-[34px] px-2.5 rounded-lg border border-[#CED6C8] bg-[#FAF9F5] text-xs"
                             >
                               <option value="super_admin">Super Admin</option>
-                              <option value="research_admin">Research Admin</option>
-                              <option value="data_analyst">Data Analyst</option>
-                              <option value="support_admin">Support Admin</option>
+                              <option value="research_admin" disabled>
+                                Research Admin (Disabled)
+                              </option>
+                              <option value="data_analyst" disabled>
+                                Data Analyst (Disabled)
+                              </option>
+                              <option value="support_admin" disabled>
+                                Support Admin (Disabled)
+                              </option>
                             </select>
 
                             <button

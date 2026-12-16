@@ -42,7 +42,7 @@ export const SmartFarmingIdeasSection: React.FC<SmartFarmingIdeasSectionProps> =
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div className="max-w-2xl space-y-2">
-            <p className="text-xs font-semibold text-[#166534]">04. Affordable Rural Innovation Library</p>
+            <p className="text-xs font-semibold text-[#166534]">04.5 Affordable Rural Innovation Library</p>
             <h2 className="text-2xl sm:text-3xl font-bold text-[#18291E] text-balance">
               {t.ideasSectionTitle}
             </h2>

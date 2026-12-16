@@ -1,13 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { CloudRain, Droplets, MapPin, Thermometer, Wind } from 'lucide-react';
 import { TRANSLATIONS } from '../i18n/translations';
-import type { ResearchInsightDoc, SupportedLanguage, WeatherSnapshot } from '../types/farmsetu';
+import type { SupportedLanguage, WeatherSnapshot } from '../types/farmsetu';
 
 interface LocalInsightsMapSectionProps {
   language: SupportedLanguage;
-  insights: ResearchInsightDoc[];
 }
 
 interface DistrictNode {
@@ -35,10 +34,7 @@ const DISTRICT_NODES: DistrictNode[] = [
   { district: 'Patna', state: 'Bihar', lat: 25.5941, lon: 85.1376, agroZone: 'Middle Gangetic Maize-Pulse Zone' },
 ];
 
-export const LocalInsightsMapSection: React.FC<LocalInsightsMapSectionProps> = ({
-  language,
-  insights,
-}) => {
+export const LocalInsightsMapSection: React.FC<LocalInsightsMapSectionProps> = ({ language }) => {
   const t = TRANSLATIONS[language];
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -46,17 +42,6 @@ export const LocalInsightsMapSection: React.FC<LocalInsightsMapSectionProps> = (
   const [selectedDistrict, setSelectedDistrict] = useState<DistrictNode>(DISTRICT_NODES[0]);
   const [weather, setWeather] = useState<WeatherSnapshot | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(false);
-
-  const districtStats = useMemo(() => {
-    const map = new Map<string, ResearchInsightDoc[]>();
-    for (const item of insights) {
-      const key = item.district.toLowerCase();
-      const arr = map.get(key) || [];
-      arr.push(item);
-      map.set(key, arr);
-    }
-    return map;
-  }, [insights]);
 
   const loadWeather = async (node: DistrictNode) => {
     setSelectedDistrict(node);
@@ -118,13 +103,11 @@ export const LocalInsightsMapSection: React.FC<LocalInsightsMapSectionProps> = (
     };
   }, []);
 
-  const selectedReports = districtStats.get(selectedDistrict.district.toLowerCase()) || [];
-
   return (
-    <section id="insights" className="py-12 sm:py-16 border-t border-[#E3E6DE]">
+    <section id="insights" className="py-12 sm:py-16 border-t border-[#E3E6DE] bg-[#F4F6F1]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
         <div className="max-w-3xl space-y-2">
-          <p className="text-xs font-semibold text-[#166534]">05. OpenStreetMap Regional Intelligence</p>
+          <p className="text-xs font-semibold text-[#166534]">08.5 Regional Agro-Climate Weather</p>
           <h2 className="text-2xl sm:text-3xl font-bold text-[#18291E] text-balance">
             {t.insightsSectionTitle}
           </h2>
@@ -132,28 +115,23 @@ export const LocalInsightsMapSection: React.FC<LocalInsightsMapSectionProps> = (
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-          {/* OpenStreetMap Interactive Canvas */}
-          <div className="lg:col-span-7 rounded-2xl overflow-hidden border border-[#DCE2D7] bg-[#E8EDE2] min-h-[360px]">
-            <div ref={mapContainerRef} className="w-full h-[380px] sm:h-[430px]" />
+          <div className="lg:col-span-7 rounded-2xl overflow-hidden border border-[#DCE2D7] bg-[#E8EDE2] min-h-[340px]">
+            <div ref={mapContainerRef} className="w-full h-[360px] sm:h-[400px]" />
           </div>
 
-          {/* Selected District Live Weather + Anonymised Trends */}
           <div className="lg:col-span-5 bg-white border border-[#DCE2D7] rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-5">
             <div className="space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p className="text-xs text-[#166534] font-semibold flex items-center gap-1.5">
-                    <MapPin className="w-3.5 h-3.5" />
-                    Selected Agro-Climatic District
-                  </p>
-                  <h3 className="text-xl font-bold text-[#18291E] mt-0.5">
-                    {selectedDistrict.district}, {selectedDistrict.state}
-                  </h3>
-                  <p className="text-xs text-[#4E5D52]">{selectedDistrict.agroZone}</p>
-                </div>
+              <div>
+                <p className="text-xs text-[#166534] font-semibold flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5" />
+                  Selected Agro-Climatic District
+                </p>
+                <h3 className="text-xl font-bold text-[#18291E] mt-0.5">
+                  {selectedDistrict.district}, {selectedDistrict.state}
+                </h3>
+                <p className="text-xs text-[#4E5D52]">{selectedDistrict.agroZone}</p>
               </div>
 
-              {/* District Quick Picker */}
               <div>
                 <label htmlFor="district-picker" className="block text-xs font-semibold text-[#3B4C40] mb-1">
                   Switch District Focus
@@ -175,7 +153,6 @@ export const LocalInsightsMapSection: React.FC<LocalInsightsMapSectionProps> = (
                 </select>
               </div>
 
-              {/* Live Weather Box */}
               <div className="rounded-xl bg-[#F4F6F1] border border-[#DCE2D7] p-4 space-y-3">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-[#18291E]">Live Field Weather (Open-Meteo)</span>
@@ -214,36 +191,13 @@ export const LocalInsightsMapSection: React.FC<LocalInsightsMapSectionProps> = (
                 )}
               </div>
 
-              {/* Anonymised Community Reports */}
-              <div className="space-y-2">
-                <p className="text-xs font-semibold text-[#3B4C40]">
-                  Anonymised Consented Insights in {selectedDistrict.district} (
-                  <span className="font-mono-tabular">{selectedReports.length}</span>)
-                </p>
-                {selectedReports.length === 0 ? (
-                  <p className="text-xs text-[#4E5D52] leading-relaxed bg-[#FAF9F5] border border-[#E3E6DE] rounded-xl p-3">
-                    No consented farmer submissions recorded for {selectedDistrict.district} yet. Farmers can optionally contribute anonymised crop and soil insights during diagnosis.
-                  </p>
-                ) : (
-                  <ul className="space-y-2 max-h-40 overflow-y-auto">
-                    {selectedReports.slice(0, 4).map((item) => (
-                      <li
-                        key={item.insightId}
-                        className="text-xs rounded-xl bg-[#FAF9F5] border border-[#E3E6DE] p-3"
-                      >
-                        <p className="font-semibold text-[#18291E]">
-                          {item.crop} · {item.category.replace('_', ' ')}
-                        </p>
-                        <p className="text-[#4E5D52] mt-0.5">{item.primaryIssue}</p>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+              <div className="rounded-xl bg-[#FAF9F5] border border-[#DCE2D7] p-3.5 text-xs text-[#4E5D52] leading-relaxed">
+                Check 3-day rainfall and wind speed before foliar spraying or top-dressing nitrogen.
               </div>
             </div>
 
             <p className="text-[11px] text-[#4E5D52]">
-              Map tiles &copy; OpenStreetMap contributors. Only district-level anonymised counts appear here; farmer names, villages, and PIN codes are never exposed.
+              Map tiles &copy; OpenStreetMap contributors. Public weather &amp; agro-zone view only—no farmer records are displayed publicly.
             </p>
           </div>
         </div>

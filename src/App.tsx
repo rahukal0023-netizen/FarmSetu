@@ -1,28 +1,37 @@
-import React, { Suspense, useCallback, useEffect, useState } from 'react';
-import { ArrowRight, Globe2 } from 'lucide-react';
+import React, { Suspense, useEffect, useState } from 'react';
+import {
+  ArrowRight,
+  BookOpen,
+  Calculator,
+  Compass,
+  FlaskConical,
+  Leaf,
+  MessageSquareText,
+  Stethoscope,
+} from 'lucide-react';
+import heroFarmingImg from './assets/images/hero_indian_farming_1797398212368.jpg';
 import { AboutAndPrivacySection } from './components/AboutAndPrivacySection';
+import { AskFarmSetuSection } from './components/AskFarmSetuSection';
+import { CropGuidanceSection } from './components/CropGuidanceSection';
 import { DiscoverNextCropSection } from './components/DiscoverNextCropSection';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FarmerDiagnosisSection } from './components/FarmerDiagnosisSection';
+import { FarmingBlogsSection } from './components/FarmingBlogsSection';
+import { FarmingCalculatorsSection } from './components/FarmingCalculatorsSection';
 import { LocalInsightsMapSection } from './components/LocalInsightsMapSection';
-import { ResearchCollaborationSection } from './components/ResearchCollaborationSection';
-import { SmartFarmingIdeasSection } from './components/SmartFarmingIdeasSection';
+import { OrganicFarmingSection } from './components/OrganicFarmingSection';
 import { SoilWaterAnalyserSection } from './components/SoilWaterAnalyserSection';
 import { TopNav } from './components/TopNav';
-import { AVAILABLE_LANGUAGES, TRANSLATIONS } from './i18n/translations';
-import { fetchAnonymisedInsights, testConnection } from './lib/firebase';
-import type {
-  AIProviderInfo,
-  ResearchInsightDoc,
-  SavedConsultationReceipt,
-  SupportedLanguage,
-} from './types/farmsetu';
+import { TRANSLATIONS } from './i18n/translations';
+import { testConnection } from './lib/firebase';
+import type { SavedConsultationReceipt, SupportedLanguage } from './types/farmsetu';
 
 const AdminPortal = React.lazy(() =>
   import('./components/admin/AdminPortal').then((m) => ({ default: m.AdminPortal }))
 );
 
 const RECEIPTS_STORAGE_KEY = 'farmsetu_saved_receipts_v1';
+const LANGUAGE_STORAGE_KEY = 'farmsetu_lang_v1';
 
 function isAdminPath(): boolean {
   if (typeof window === 'undefined') return false;
@@ -30,12 +39,105 @@ function isAdminPath(): boolean {
   return p === '/admin' || p.startsWith('/admin/');
 }
 
+function readStoredLanguage(): SupportedLanguage {
+  if (typeof window === 'undefined') return 'en';
+  try {
+    const raw = localStorage.getItem(LANGUAGE_STORAGE_KEY);
+    if (raw === 'en' || raw === 'hi' || raw === 'mr') return raw;
+  } catch {
+    // Ignore storage access errors
+  }
+  return 'en';
+}
+
+const HERO_PILLAR_COPY: Record<
+  SupportedLanguage,
+  Array<{ label: string; title: string; desc: string; target: string }>
+> = {
+  en: [
+    {
+      label: 'AI Plant Doctor',
+      title: '2 Practical Solutions',
+      desc: 'Low-cost farm remedy + scientific lab-guided option with transparent INR estimates.',
+      target: 'diagnose',
+    },
+    {
+      label: 'Organic Farming',
+      title: '14 Step-by-Step Guides',
+      desc: 'Compost, vermicompost, neem extracts, biofertilisers, and soil health practices.',
+      target: 'organic',
+    },
+    {
+      label: 'Soil & Water Lab',
+      title: 'ICAR Norm Analysis',
+      desc: 'Upload PDF or photo reports—reads tested values honestly without guessing.',
+      target: 'reports',
+    },
+    {
+      label: 'Knowledge & Tools',
+      title: 'Blogs & Calculators',
+      desc: 'Curated farmer articles across 12 topics plus seed rate, compost, and area tools.',
+      target: 'blogs',
+    },
+  ],
+  hi: [
+    {
+      label: 'AI फसल डॉक्टर',
+      title: '2 व्यावहारिक समाधान',
+      desc: 'कम लागत का देसी उपाय और वैज्ञानिक विकल्प—अनुमानित ₹ खर्च के साथ।',
+      target: 'diagnose',
+    },
+    {
+      label: 'जैविक खेती',
+      title: '14 आसान मार्गदर्शिकाएँ',
+      desc: 'कंपोस्ट, केंचुआ खाद, नीम अर्क, जीवामृत व मिट्टी स्वास्थ्य के चरणबद्ध तरीके।',
+      target: 'organic',
+    },
+    {
+      label: 'मिट्टी व पानी जांच',
+      title: 'ICAR मानक विश्लेषण',
+      desc: 'PDF या फोटो रिपोर्ट अपलोड करें—सिर्फ जांचे गए मानों पर सटीक सलाह।',
+      target: 'reports',
+    },
+    {
+      label: 'ज्ञान और कैलकुलेटर',
+      title: 'लेख व खेती उपकरण',
+      desc: '12 विषयों पर भरोसेमंद लेख तथा बीज दर, खाद, और रकबा कैलकुलेटर।',
+      target: 'blogs',
+    },
+  ],
+  mr: [
+    {
+      label: 'AI पीक डॉक्टर',
+      title: '2 व्यावहारिक उपाय',
+      desc: 'कमी खर्चाचा उपाय व वैज्ञानिक पर्याय—अंदाजे ₹ खर्चासह स्पष्ट मार्गदर्शन.',
+      target: 'diagnose',
+    },
+    {
+      label: 'सेंद्रिय शेती',
+      title: '14 सोपी मार्गदर्शने',
+      desc: 'कंपोस्ट, गांडूळ खत, निंबोळी अर्क, जिवामृत व माती आरोग्य सुधारणा.',
+      target: 'organic',
+    },
+    {
+      label: 'माती व पाणी तपासणी',
+      title: 'ICAR मानक विश्लेषण',
+      desc: 'PDF किंवा फोटो अहवाल अपलोड करा—फक्त तपासलेल्या घटकांवर अचूक सल्ला.',
+      target: 'reports',
+    },
+    {
+      label: 'ज्ञान व कॅल्क्युलेटर',
+      title: 'लेख आणि शेती साधने',
+      desc: '12 विषयांवर माहितीपूर्ण लेख तसेच बियाणे दर, खत व क्षेत्रफळ कॅल्क्युलेटर.',
+      target: 'blogs',
+    },
+  ],
+};
+
 export default function App() {
   const [adminRoute, setAdminRoute] = useState<boolean>(isAdminPath);
-  const [language, setLanguage] = useState<SupportedLanguage>('en');
+  const [language, setLanguage] = useState<SupportedLanguage>(readStoredLanguage);
   const [activeSection, setActiveSection] = useState('welcome');
-  const [insights, setInsights] = useState<ResearchInsightDoc[]>([]);
-  const [providers, setProviders] = useState<AIProviderInfo[]>([]);
   const [geminiConfigured, setGeminiConfigured] = useState<boolean | null>(null);
 
   const [savedReceipts, setSavedReceipts] = useState<SavedConsultationReceipt[]>(() => {
@@ -49,14 +151,18 @@ export default function App() {
 
   const t = TRANSLATIONS[language];
 
-  const loadInsights = useCallback(async () => {
+  const handleLanguageChange = (nextLang: SupportedLanguage) => {
+    setLanguage(nextLang);
     try {
-      const list = await fetchAnonymisedInsights(80);
-      setInsights(list);
+      localStorage.setItem(LANGUAGE_STORAGE_KEY, nextLang);
     } catch {
-      // Quiet fallback when rules/network unavailable
+      // Ignore storage quota errors
     }
-  }, []);
+  };
+
+  useEffect(() => {
+    document.documentElement.lang = language;
+  }, [language]);
 
   useEffect(() => {
     const onPopState = () => setAdminRoute(isAdminPath());
@@ -67,18 +173,16 @@ export default function App() {
   useEffect(() => {
     if (adminRoute) return;
     testConnection();
-    loadInsights();
 
     fetch('/api/health')
       .then((r) => r.json())
       .then((data) => {
         setGeminiConfigured(Boolean(data?.geminiConfigured));
-        if (Array.isArray(data?.providers)) setProviders(data.providers);
       })
       .catch(() => {
         setGeminiConfigured(false);
       });
-  }, [adminRoute, loadInsights]);
+  }, [adminRoute]);
 
   if (adminRoute) {
     return (
@@ -128,47 +232,67 @@ export default function App() {
       }
       return updated;
     });
-    loadInsights();
   };
+
+  const pillars = HERO_PILLAR_COPY[language];
 
   return (
     <ErrorBoundary>
-      <div className="min-h-screen flex flex-col bg-[#FAF9F5] text-[#18291E] pb-16 lg:pb-0">
-        <TopNav language={language} activeSection={activeSection} onNavigate={handleNavigate} />
+      <div className="min-h-screen flex flex-col bg-[#FAF9F5] text-[#18291E] pb-20 lg:pb-0 overflow-x-hidden">
+        <TopNav
+          language={language}
+          onLanguageChange={handleLanguageChange}
+          activeSection={activeSection}
+          onNavigate={handleNavigate}
+        />
 
         <main className="flex-1">
-          {/* 1. Welcome to FarmSetu (Hero + Prominent Language Toolbar + 4-Column Capability Strip) */}
+          {/* Section 1: Hero Section Introducing FarmSetu */}
           <section id="welcome" className="py-8 sm:py-12 lg:py-14">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
-              {/* Language & All-India Free Notice Toolbar */}
-              <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#E3E6DE]">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#E3E6DE]">
                 <p className="text-xs sm:text-sm font-medium text-[#3B4C40]">{t.noLoginNotice}</p>
-
-                <div className="flex items-center gap-2">
-                  <Globe2 className="w-4 h-4 text-[#166534] shrink-0" />
-                  <div className="inline-flex p-1 rounded-xl bg-[#ECEFE8]" role="group" aria-label={t.languageLabel}>
-                    {AVAILABLE_LANGUAGES.map((lang) => (
-                      <button
-                        key={lang.code}
-                        type="button"
-                        onClick={() => setLanguage(lang.code)}
-                        className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                          language === lang.code
-                            ? 'bg-[#166534] text-white'
-                            : 'text-[#3B4C40] hover:text-[#18291E]'
-                        }`}
-                      >
-                        {lang.nativeLabel}
-                      </button>
-                    ))}
-                  </div>
+                <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-[#166534]">
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('ask-ai')}
+                    className="hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <MessageSquareText className="w-3.5 h-3.5" />
+                    <span>{t.navAskAi}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('crop-guidance')}
+                    className="hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Leaf className="w-3.5 h-3.5" />
+                    <span>{t.navCropGuide}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('reports')}
+                    className="hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <FlaskConical className="w-3.5 h-3.5" />
+                    <span>{t.navSoilWater}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('discover')}
+                    className="hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Compass className="w-3.5 h-3.5" />
+                    <span>{t.navOpportunities}</span>
+                  </button>
                 </div>
               </div>
 
               {geminiConfigured === false && (
                 <div className="rounded-xl bg-[#FEF3C7] border border-[#FCD34D] p-3.5 text-xs sm:text-sm text-[#92400E]">
-                  <strong>Server AI Setup Notice:</strong> Add <code>GEMINI_API_KEY</code> in AI Studio{' '}
-                  <strong>Settings &gt; Secrets</strong> to activate live multimodal image &amp; PDF analysis. All modules also include labelled Sample Demonstration buttons right now.
+                  <strong>Server AI Notice:</strong> Live Gemini AI diagnostics require{' '}
+                  <code>GEMINI_API_KEY</code> on the server. Sample demonstrations remain available
+                  across every tool right now.
                 </div>
               )}
 
@@ -191,15 +315,17 @@ export default function App() {
                       onClick={() => handleNavigate('diagnose')}
                       className="min-h-[48px] px-6 py-3 rounded-xl bg-[#166534] text-white text-sm font-semibold hover:bg-[#14532D] transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
                     >
+                      <Stethoscope className="w-4 h-4 shrink-0" />
                       <span>{t.primaryCta}</span>
-                      <ArrowRight className="w-4 h-4" />
+                      <ArrowRight className="w-4 h-4 shrink-0" />
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleNavigate('reports')}
-                      className="min-h-[48px] px-5 py-3 rounded-xl border border-[#CED6C8] bg-white text-[#18291E] text-sm font-medium hover:bg-[#F2F4EF] transition-colors whitespace-nowrap cursor-pointer"
+                      onClick={() => handleNavigate('ask-ai')}
+                      className="min-h-[48px] px-5 py-3 rounded-xl border border-[#CED6C8] bg-white text-[#18291E] text-sm font-medium hover:bg-[#F2F4EF] transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
                     >
-                      {t.secondaryCta}
+                      <MessageSquareText className="w-4 h-4 text-[#166534] shrink-0" />
+                      <span>{t.secondaryCta}</span>
                     </button>
                   </div>
                 </div>
@@ -207,7 +333,7 @@ export default function App() {
                 <div className="lg:col-span-6">
                   <div className="h-full min-h-[260px] lg:min-h-[380px] rounded-2xl overflow-hidden border border-[#DCE2D7] bg-[#E8EDE2] relative">
                     <img
-                      src="/src/assets/images/hero_indian_farming_1797398212368.jpg"
+                      src={heroFarmingImg}
                       alt="Indian farmers inspecting healthy cotton and pulse crop rows at sunrise"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
@@ -221,62 +347,57 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 4-Column Factual Capability Strip */}
+              {/* 4-Column Interactive Quick-Jump Pillars */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
-                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-4 space-y-1">
-                  <p className="text-xs font-semibold text-[#166534]">Two Practical Solutions</p>
-                  <p className="text-sm font-semibold text-[#18291E]">Immediate + Scientific</p>
-                  <p className="text-xs text-[#4E5D52]">Every case includes low-cost farm action and lab-guided options with INR costs.</p>
-                </div>
-                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-4 space-y-1">
-                  <p className="text-xs font-semibold text-[#166534]">Soil &amp; Water Precision</p>
-                  <p className="text-sm font-semibold text-[#18291E]">ICAR Reference Norms</p>
-                  <p className="text-xs text-[#4E5D52]">Extracts PDF/photo lab values without ever guessing untested parameters.</p>
-                </div>
-                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-4 space-y-1">
-                  <p className="text-xs font-semibold text-[#166534]">Safety &amp; Uncertainty</p>
-                  <p className="text-sm font-semibold text-[#18291E]">KVK Escalation Rules</p>
-                  <p className="text-xs text-[#4E5D52]">No fabricated pesticide doses; flags when KVK verification is essential.</p>
-                </div>
-                <div className="bg-white border border-[#DCE2D7] rounded-2xl p-4 space-y-1">
-                  <p className="text-xs font-semibold text-[#166534]">Ethical Open Research</p>
-                  <p className="text-sm font-semibold text-[#18291E]">Opt-In Anonymised R&amp;D</p>
-                  <p className="text-xs text-[#4E5D52]">District trends support ICAR &amp; universities only with explicit farmer consent.</p>
-                </div>
+                {pillars.map((pillar) => (
+                  <button
+                    key={pillar.target}
+                    type="button"
+                    onClick={() => handleNavigate(pillar.target)}
+                    className="text-left bg-white border border-[#DCE2D7] rounded-2xl p-4 space-y-1 hover:border-[#166534] transition-colors cursor-pointer"
+                  >
+                    <p className="text-xs font-semibold text-[#166534]">{pillar.label}</p>
+                    <p className="text-sm font-semibold text-[#18291E]">{pillar.title}</p>
+                    <p className="text-xs text-[#4E5D52] leading-relaxed">{pillar.desc}</p>
+                  </button>
+                ))}
               </div>
             </div>
           </section>
 
-          {/* 2. Diagnose My Crop */}
+          {/* Section 2: AI Plant Doctor */}
           <FarmerDiagnosisSection
             language={language}
             onConsultationSaved={handleConsultationSaved}
-            onInsightsUpdated={loadInsights}
+            onInsightsUpdated={() => undefined}
           />
 
-          {/* 3 & 4. Analyse Soil & Water Reports */}
+          {/* Section 3: Ask FarmSetu AI */}
+          <AskFarmSetuSection language={language} />
+
+          {/* Section 4: Organic Farming Knowledge Centre (14 Topics) */}
+          <OrganicFarmingSection language={language} />
+
+          {/* Section 5: Crop Guidance & Smart Farming Technologies */}
+          <CropGuidanceSection language={language} />
+
+          {/* Section 6: Soil & Water Guidance */}
           <SoilWaterAnalyserSection
             language={language}
             onConsultationSaved={handleConsultationSaved}
           />
 
-          {/* 5. Discover Your Next Crop */}
+          {/* Section 7: Free Farming Knowledge Centre / Blogs (12 Categories) */}
+          <FarmingBlogsSection language={language} />
+
+          {/* Section 8: Practical Farming Calculators */}
+          <FarmingCalculatorsSection language={language} />
+
+          {/* Section 9: Crop & Market Opportunities + Regional Weather */}
           <DiscoverNextCropSection language={language} />
+          <LocalInsightsMapSection language={language} />
 
-          {/* 6. Smart Farming Ideas */}
-          <SmartFarmingIdeasSection language={language} />
-
-          {/* 7. Local Agricultural Insights (OpenStreetMap + Open-Meteo Weather) */}
-          <LocalInsightsMapSection language={language} insights={insights} />
-
-          {/* 8. Agricultural Research & Collaboration */}
-          <ResearchCollaborationSection
-            language={language}
-            insights={insights}
-            providers={providers}
-          />
-
-          {/* 9. About FarmSetu & Privacy Control */}
+          {/* Section 10: About FarmSetu & Contact Information */}
           <AboutAndPrivacySection
             language={language}
             savedReceipts={savedReceipts}
@@ -284,7 +405,7 @@ export default function App() {
           />
         </main>
 
-        {/* Public Footer (Zero administrative links or info exposed to ordinary visitors) */}
+        {/* Public Footer (Zero R&D portal links or admin links exposed) */}
         <footer className="border-t border-[#DCE2D7] bg-white py-8">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[#4E5D52]">
             <div className="space-y-1">
@@ -295,30 +416,41 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleNavigate('diagnose')}
-                className="hover:text-[#166534] cursor-pointer"
+                className="hover:text-[#166534] cursor-pointer inline-flex items-center gap-1"
               >
-                {t.navDiagnose}
+                <Stethoscope className="w-3.5 h-3.5" />
+                <span>{t.navPlantDoctor}</span>
               </button>
               <button
                 type="button"
-                onClick={() => handleNavigate('reports')}
-                className="hover:text-[#166534] cursor-pointer"
+                onClick={() => handleNavigate('organic')}
+                className="hover:text-[#166534] cursor-pointer inline-flex items-center gap-1"
               >
-                {t.navReports}
+                <Leaf className="w-3.5 h-3.5" />
+                <span>{t.navOrganic}</span>
               </button>
               <button
                 type="button"
-                onClick={() => handleNavigate('discover')}
-                className="hover:text-[#166534] cursor-pointer"
+                onClick={() => handleNavigate('blogs')}
+                className="hover:text-[#166534] cursor-pointer inline-flex items-center gap-1"
               >
-                {t.navCrops}
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>{t.navBlogs}</span>
               </button>
               <button
                 type="button"
-                onClick={() => handleNavigate('research')}
+                onClick={() => handleNavigate('calculators')}
+                className="hover:text-[#166534] cursor-pointer inline-flex items-center gap-1"
+              >
+                <Calculator className="w-3.5 h-3.5" />
+                <span>{t.navCalculators}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate('about')}
                 className="hover:text-[#166534] cursor-pointer"
               >
-                {t.navResearch}
+                {t.navAbout}
               </button>
             </div>
           </div>

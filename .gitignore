@@ -4,5 +4,28 @@ dist/
 coverage/
 .DS_Store
 *.log
-.env*
+npm-debug.log*
+.eslintcache
+tmp/
+logs/
+
+# Environment & Secret Files (NEVER commit)
+.env
+.env.*
 !.env.example
+.secret*
+
+# Service Account & Private Key Credentials (NEVER commit)
+*serviceAccount*
+*service-account*
+*firebase-adminsdk*
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.jks
+
+# Local Deployment Caches
+.firebase/
+.vercel/

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Lock, Shield, Trash2 } from 'lucide-react';
+import { CheckCircle2, Lock, Mail, PhoneCall, Shield, Trash2 } from 'lucide-react';
 import { TRANSLATIONS } from '../i18n/translations';
 import { loadFarmerRecordById, withdrawConsentAndErasePii } from '../lib/firebase';
 import type { FarmerRecordDoc, SavedConsultationReceipt, SupportedLanguage } from '../types/farmsetu';
@@ -28,7 +28,7 @@ export const AboutAndPrivacySection: React.FC<AboutAndPrivacySectionProps> = ({
     try {
       const rec = await loadFarmerRecordById(recordId.trim());
       if (!rec) {
-        setStatusMessage('No private record found for that consultation ID.');
+        setStatusMessage('No consultation record found for that ID.');
         setLoadedRecord(null);
       } else {
         setLoadedRecord(rec);
@@ -44,7 +44,9 @@ export const AboutAndPrivacySection: React.FC<AboutAndPrivacySectionProps> = ({
     setBusy(true);
     setStatusMessage(null);
     try {
-      await withdrawConsentAndErasePii(recordId);
+      await withdrawConsentAndErasePii(recordId, {
+        researchInsightId: loadedRecord?.researchInsightId,
+      });
       onReceiptWithdrawn(recordId);
       setLoadedRecord((prev) =>
         prev
@@ -56,10 +58,13 @@ export const AboutAndPrivacySection: React.FC<AboutAndPrivacySectionProps> = ({
               village: '',
               taluka: '',
               pinCode: '',
+              problemDescription: '[Erased by farmer consent withdrawal]',
             }
           : null
       );
-      setStatusMessage('Research consent withdrawn and optional personal details erased.');
+      setStatusMessage(
+        'Optional consent withdrawn, linked research sharing deactivated, and personal fields erased cleanly.'
+      );
     } catch (err) {
       setStatusMessage(err instanceof Error ? err.message : 'Unable to withdraw consent.');
     } finally {
@@ -68,42 +73,63 @@ export const AboutAndPrivacySection: React.FC<AboutAndPrivacySectionProps> = ({
   };
 
   return (
-    <section id="about" className="py-12 sm:py-16 border-t border-[#E3E6DE]">
+    <section id="about" className="py-12 sm:py-16 border-t border-[#E3E6DE] bg-white">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-10">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          <div className="lg:col-span-6 space-y-4">
-            <p className="text-xs font-semibold text-[#166534]">07. Non-Profit Mission &amp; Farmer Privacy</p>
+          <div className="lg:col-span-6 space-y-5">
+            <p className="text-xs font-semibold text-[#166534]">09. About FarmSetu &amp; Contact Information</p>
             <h2 className="text-2xl sm:text-3xl font-bold text-[#18291E] text-balance">
               {t.aboutSectionTitle}
             </h2>
             <p className="text-base text-[#4E5D52] leading-relaxed">{t.aboutMissionText}</p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 text-sm">
-              <div className="rounded-2xl bg-[#F4F6F1] border border-[#DCE2D7] p-4 space-y-1.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+              <div className="rounded-2xl bg-[#FAF9F5] border border-[#DCE2D7] p-4 space-y-1.5">
                 <p className="font-semibold text-[#18291E] flex items-center gap-1.5">
                   <Shield className="w-4 h-4 text-[#166534]" />
                   Agricultural Safety First
                 </p>
                 <p className="text-xs text-[#4E5D52] leading-relaxed">
-                  Never invents pesticide doses or guesses missing lab test values. Clearly marks uncertainty and guides farmers to local KVKs when lab verification is essential.
+                  Never invents pesticide doses or guesses missing lab values. Clearly marks uncertainty and directs farmers to district KVKs for lab verification.
                 </p>
               </div>
-              <div className="rounded-2xl bg-[#F4F6F1] border border-[#DCE2D7] p-4 space-y-1.5">
+              <div className="rounded-2xl bg-[#FAF9F5] border border-[#DCE2D7] p-4 space-y-1.5">
                 <p className="font-semibold text-[#18291E] flex items-center gap-1.5">
                   <Lock className="w-4 h-4 text-[#166534]" />
-                  Dual-Layer Consent Architecture
+                  Zero PII Sales &amp; Optional Consent
                 </p>
                 <p className="text-xs text-[#4E5D52] leading-relaxed">
-                  Private consultations (Layer A) are strictly separated from anonymised R&amp;D insights (Layer B). Farmers can withdraw consent and erase optional personal fields anytime.
+                  Farmer records are never sold to buyers or commercial third parties. AI diagnosis and guides remain 100% free whether or not optional consent is checked.
                 </p>
+              </div>
+            </div>
+
+            {/* Official Farmer Contact & Support */}
+            <div className="rounded-2xl bg-[#F4F6F1] border border-[#DCE2D7] p-5 space-y-3">
+              <h3 className="text-sm font-bold text-[#18291E]">{t.contactTitle}</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-[#3B4C40]">
+                <div className="flex items-start gap-2">
+                  <PhoneCall className="w-4 h-4 text-[#166534] shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold text-[#18291E]">Kisan Call Centre (Govt. of India)</p>
+                    <p className="font-mono-tabular">1800-180-1551 (Toll-Free, 6 AM – 10 PM)</p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-2">
+                  <Mail className="w-4 h-4 text-[#166534] shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold text-[#18291E]">FarmSetu Support &amp; Privacy Desk</p>
+                    <p className="font-mono-tabular">support@farmsetu.org</p>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
 
-          <div className="lg:col-span-6 bg-white border border-[#DCE2D7] rounded-2xl p-5 sm:p-6 space-y-4">
+          <div className="lg:col-span-6 bg-[#FAF9F5] border border-[#DCE2D7] rounded-2xl p-5 sm:p-6 space-y-4">
             <h3 className="text-base font-bold text-[#18291E]">{t.privacyLookupTitle}</h3>
             <p className="text-xs text-[#4E5D52] leading-relaxed">
-              Select a consultation saved on this device or paste your private Record ID to verify what was stored, withdraw research sharing consent, or erase optional personal details.
+              Select a consultation saved on this device or paste your private Record ID to inspect what was stored, withdraw optional consent, or erase optional personal details.
             </p>
 
             {savedReceipts.length > 0 && (
@@ -112,7 +138,7 @@ export const AboutAndPrivacySection: React.FC<AboutAndPrivacySectionProps> = ({
                 <select
                   value={selectedRecordId}
                   onChange={(e) => setSelectedRecordId(e.target.value)}
-                  className="w-full min-h-[42px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-xs font-mono-tabular"
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-[#CED6C8] bg-white text-xs font-mono-tabular"
                 >
                   {savedReceipts.map((r) => (
                     <option key={r.recordId} value={r.recordId}>
@@ -129,20 +155,20 @@ export const AboutAndPrivacySection: React.FC<AboutAndPrivacySectionProps> = ({
                 value={selectedRecordId}
                 onChange={(e) => setSelectedRecordId(e.target.value)}
                 placeholder="Paste private Record ID (rec_...)"
-                className="flex-1 min-h-[42px] px-3 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-xs font-mono-tabular"
+                className="flex-1 min-h-[42px] px-3 rounded-xl border border-[#CED6C8] bg-white text-xs font-mono-tabular"
               />
               <button
                 type="button"
                 disabled={busy || !selectedRecordId}
                 onClick={() => handleInspect(selectedRecordId)}
-                className="min-h-[42px] px-4 py-2 rounded-xl border border-[#166534] text-[#166534] text-xs font-semibold hover:bg-[#F2F4EF] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-[#166534] bg-white text-[#166534] text-xs font-semibold hover:bg-[#F2F4EF] disabled:opacity-50 cursor-pointer whitespace-nowrap"
               >
                 Inspect Record
               </button>
             </div>
 
             {loadedRecord && (
-              <div className="rounded-xl bg-[#FAF9F5] border border-[#DCE2D7] p-4 space-y-3 text-xs">
+              <div className="rounded-xl bg-white border border-[#DCE2D7] p-4 space-y-3 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono-tabular font-semibold text-[#18291E]">
                     Receipt: {loadedRecord.receiptCode}
@@ -151,7 +177,7 @@ export const AboutAndPrivacySection: React.FC<AboutAndPrivacySectionProps> = ({
                     {loadedRecord.consentWithdrawn
                       ? 'Consent Withdrawn'
                       : loadedRecord.consentResearchSharing
-                      ? 'Anonymised R&D Opted In'
+                      ? 'Optional Trend Opt-In'
                       : 'Private Only'}
                   </span>
                 </div>

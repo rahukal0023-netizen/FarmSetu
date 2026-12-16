@@ -63,6 +63,7 @@
         "outcomeStatus": { "type": "string", "enum": ["pending", "implemented", "partially_implemented", "unsuccessful", "resolved", "persists"] },
         "isAnonymised": { "type": "boolean" },
         "containsPii": { "type": "boolean" },
+        "consentWithdrawn": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -78,6 +79,7 @@
         "outcomeStatus",
         "isAnonymised",
         "containsPii",
+        "consentWithdrawn",
         "createdAt",
         "updatedAt"
       ]
@@ -204,7 +206,10 @@
             "knowledge_verified",
             "knowledge_updated",
             "settings_updated",
-            "admin_login"
+            "admin_login",
+            "blog_created",
+            "blog_updated",
+            "blog_deleted"
           ]
         },
         "actorEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
@@ -214,6 +219,63 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["logId", "action", "actorEmail", "targetId", "createdAt"]
+    },
+    "BlogArticle": {
+      "title": "BlogArticle",
+      "description": "Multilingual free farming knowledge centre blog article managed by administrators with ICAR/KVK/Govt citations.",
+      "type": "object",
+      "properties": {
+        "articleId": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 240 },
+        "titleHi": { "type": "string", "maxLength": 240 },
+        "titleMr": { "type": "string", "maxLength": 240 },
+        "summary": { "type": "string", "minLength": 10, "maxLength": 1500 },
+        "summaryHi": { "type": "string", "maxLength": 1500 },
+        "summaryMr": { "type": "string", "maxLength": 1500 },
+        "content": { "type": "string", "minLength": 20, "maxLength": 12000 },
+        "contentHi": { "type": "string", "maxLength": 12000 },
+        "contentMr": { "type": "string", "maxLength": 12000 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Organic farming",
+            "Crop disease management",
+            "Cotton farming",
+            "Soybean farming",
+            "Vegetable farming",
+            "Soil health",
+            "Water management",
+            "Modern agricultural technology",
+            "Low-cost farming",
+            "Government schemes",
+            "Alternative crops",
+            "Farm business and value addition"
+          ]
+        },
+        "sourceAttribution": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "sourceUrl": { "type": "string", "maxLength": 400 },
+        "readTimeMinutes": { "type": "number" },
+        "isPopular": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["published", "draft", "archived"] },
+        "authorEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "publishedDate": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "articleId",
+        "title",
+        "summary",
+        "content",
+        "category",
+        "sourceAttribution",
+        "readTimeMinutes",
+        "isPopular",
+        "status",
+        "authorEmail",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -223,15 +285,19 @@
     },
     "/research_insights/{insightId}": {
       "schema": { "$ref": "#/entities/ResearchInsight" },
-      "description": "Layer B anonymised agricultural research dataset (PII-free)."
+      "description": "Layer B anonymised agricultural research dataset (PII-free, admin oversight only)."
     },
     "/rd_access_requests/{requestId}": {
       "schema": { "$ref": "#/entities/RdAccessRequest" },
-      "description": "R&D partner dataset access requests requiring Super Admin approval."
+      "description": "Legacy governance archive restricted strictly to Super Admin."
     },
     "/knowledge_base/{entryId}": {
       "schema": { "$ref": "#/entities/KnowledgeEntry" },
       "description": "Agricultural research & ICAR/KVK curated knowledge base."
+    },
+    "/blog_articles/{articleId}": {
+      "schema": { "$ref": "#/entities/BlogArticle" },
+      "description": "Admin-managed multilingual Farming Knowledge Centre blog articles."
     },
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUser" },
@@ -247,3 +313,4 @@
     }
   }
 }
+

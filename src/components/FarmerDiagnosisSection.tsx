@@ -16,6 +16,7 @@ import {
   Upload,
   XCircle,
 } from 'lucide-react';
+import cropSampleImg from '../assets/images/crop_diagnosis_sample_1797398212167.jpg';
 import { INDIA_STATES_AND_UTS } from '../data/indiaLocations';
 import { TRANSLATIONS } from '../i18n/translations';
 import { saveConsultationDualLayer, submitFarmerFeedback } from '../lib/firebase';
@@ -173,7 +174,7 @@ export const FarmerDiagnosisSection: React.FC<FarmerDiagnosisSectionProps> = ({
     setCanRetry(false);
     setPreparingPhotos(true);
     try {
-      const resp = await fetch('/src/assets/images/crop_diagnosis_sample_1797398212167.jpg');
+      const resp = await fetch(cropSampleImg);
       if (!resp.ok) throw new Error('Sample photo fetch failed');
       const blob = await resp.blob();
       const file = new File([blob], 'sample_cotton_leaves.jpg', { type: 'image/jpeg' });
@@ -693,7 +694,7 @@ export const FarmerDiagnosisSection: React.FC<FarmerDiagnosisSectionProps> = ({
                   }`}
                 >
                   <Upload className="w-4 h-4 shrink-0" />
-                  <span className="whitespace-nowrap">
+                  <span className="text-center leading-snug">
                     {cropImages.length > 0
                       ? `${t.selectCropPhotosBtn} (${cropImages.length}/${MAX_CROP_IMAGES})`
                       : t.selectCropPhotosBtn}
@@ -746,7 +747,7 @@ export const FarmerDiagnosisSection: React.FC<FarmerDiagnosisSectionProps> = ({
 
               <label className="min-h-[46px] px-4 py-2.5 rounded-xl border border-[#166534] bg-white text-[#166534] text-sm font-medium flex items-center justify-center gap-2 cursor-pointer hover:bg-[#F2F4EF] transition-colors">
                 <Upload className="w-4 h-4 shrink-0" />
-                <span className="whitespace-nowrap">{t.uploadSoilBtn}</span>
+                <span className="text-center leading-snug">{t.uploadSoilBtn}</span>
                 <input
                   type="file"
                   accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png"
@@ -785,7 +786,7 @@ export const FarmerDiagnosisSection: React.FC<FarmerDiagnosisSectionProps> = ({
 
               <label className="min-h-[46px] px-4 py-2.5 rounded-xl border border-[#166534] bg-white text-[#166534] text-sm font-medium flex items-center justify-center gap-2 cursor-pointer hover:bg-[#F2F4EF] transition-colors">
                 <Upload className="w-4 h-4 shrink-0" />
-                <span className="whitespace-nowrap">{t.uploadWaterBtn}</span>
+                <span className="text-center leading-snug">{t.uploadWaterBtn}</span>
                 <input
                   type="file"
                   accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png"

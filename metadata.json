@@ -1,6 +1,6 @@
 {
   "name": "FarmSetu",
-  "description": "India's free, non-profit AI-powered farming intelligence, crop diagnostics, soil & water report analysis, and agricultural R&D platform.",
+  "description": "India's free, non-profit AI-powered farming intelligence, crop diagnostics, organic farming tutorials, soil & water report analysis, and multilingual farming knowledge centre.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

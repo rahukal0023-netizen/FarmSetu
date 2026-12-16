@@ -120,6 +120,7 @@ export function requireAdminRole(allowedRoles?: AdminRole[]) {
       const role = adminDoc.role as AdminRole;
       const active = adminDoc.active === true;
       const validRoles: AdminRole[] = ['super_admin', 'research_admin', 'data_analyst', 'support_admin'];
+      const launchEnabledRoles: AdminRole[] = ['super_admin'];
 
       if (!active) {
         res.status(403).json({ error: 'This administrator account has been deactivated.' });
@@ -128,6 +129,13 @@ export function requireAdminRole(allowedRoles?: AdminRole[]) {
 
       if (!validRoles.includes(role)) {
         res.status(403).json({ error: 'Invalid administrator role assignment.' });
+        return;
+      }
+
+      if (!launchEnabledRoles.includes(role)) {
+        res.status(403).json({
+          error: `Role '${role}' is disabled under FarmSetu's single-Super-Admin launch policy until explicitly enabled.`,
+        });
         return;
       }
 
@@ -260,6 +268,13 @@ export async function fetchResearchInsightsForExport(
                   value: { booleanValue: false },
                 },
               },
+              {
+                fieldFilter: {
+                  field: { fieldPath: 'consentWithdrawn' },
+                  op: 'EQUAL',
+                  value: { booleanValue: false },
+                },
+              },
             ],
           },
         },
@@ -280,7 +295,9 @@ export async function fetchResearchInsightsForExport(
   const parsed = rows
     .filter((r) => r.document?.fields)
     .map((r) => decodeFirestoreDoc(r.document!))
-    .filter((d) => d.isAnonymised === true && d.containsPii === false);
+    .filter(
+      (d) => d.isAnonymised === true && d.containsPii === false && d.consentWithdrawn === false
+    );
 
   return parsed.filter((row) => {
     if (filters.state && String(row.state || '').toLowerCase() !== filters.state.toLowerCase()) return false;

@@ -5,6 +5,8 @@ import {
 } from '../knowledge/agriculturalStandards.ts';
 import type {
   AIProvider,
+  AskAssistantRequest,
+  AskAssistantResult,
   CropDiagnosisResult,
   CropDiscoveryRequest,
   CropDiscoveryResult,
@@ -147,10 +149,11 @@ export function classifyGeminiError(err: unknown): DiagnosisAiError {
     );
   }
 
+  const sanitizedMsg = rawMsg.replace(/AIza[0-9A-Za-z\-_]{16,}/g, '[REDACTED_KEY]').replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]');
   return new DiagnosisAiError(
     'SERVER_ERROR',
     500,
-    `Unexpected server error during analysis: ${rawMsg.slice(0, 180)}`,
+    `Unexpected server error during analysis: ${sanitizedMsg.slice(0, 180)}`,
     true
   );
 }
@@ -443,6 +446,63 @@ const CROP_DISCOVERY_SCHEMA = {
     riskDisclaimer: { type: 'string' },
   },
   required: ['regionalContext', 'opportunities', 'riskDisclaimer'],
+};
+
+const ASK_ASSISTANT_SCHEMA = {
+  type: 'object',
+  properties: {
+    cropIdentified: { type: 'string' },
+    answerSummary: { type: 'string' },
+    likelyCauses: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          cause: { type: 'string' },
+          likelihood: { type: 'string', enum: ['likely', 'possible', 'uncertain'] },
+          reason: { type: 'string' },
+        },
+        required: ['cause', 'likelihood', 'reason'],
+      },
+    },
+    uncertaintyDisclosure: { type: 'string' },
+    optionA: SOLUTION_SCHEMA,
+    optionB: SOLUTION_SCHEMA,
+    preventiveMeasures: { type: 'array', items: { type: 'string' } },
+    kvkEscalationReason: { type: 'string' },
+    safetyNotice: { type: 'string' },
+    references: { type: 'array', items: { type: 'string' } },
+  },
+  required: [
+    'cropIdentified',
+    'answerSummary',
+    'likelyCauses',
+    'uncertaintyDisclosure',
+    'optionA',
+    'optionB',
+    'preventiveMeasures',
+    'kvkEscalationReason',
+    'safetyNotice',
+    'references',
+  ],
+};
+
+const TRANSLATE_BATCH_SCHEMA = {
+  type: 'object',
+  properties: {
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          index: { type: 'number' },
+          translatedText: { type: 'string' },
+        },
+        required: ['index', 'translatedText'],
+      },
+    },
+  },
+  required: ['items'],
 };
 
 function buildFileContentBlock(file: { mimeType: string; base64Data: string }) {
@@ -963,6 +1023,141 @@ Requirements:
         analysisMode: 'live_ai',
         modelUsed: PRIMARY_MODEL,
       };
+    } catch (err) {
+      throw classifyGeminiError(err);
+    }
+  }
+
+  async askAssistant(req: AskAssistantRequest): Promise<AskAssistantResult> {
+    if (!this.isConfigured()) {
+      throw new DiagnosisAiError('API_NOT_CONFIGURED', 503, 'GEMINI_API_KEY is not configured.', false);
+    }
+    const tStart = Date.now();
+    const ai = createGeminiClient();
+    const knowledgeContext =
+      req.verifiedKnowledge && req.verifiedKnowledge.length > 0
+        ? `\nVerified ICAR/KVK Knowledge Context:\n${JSON.stringify(req.verifiedKnowledge.slice(0, 4))}`
+        : '';
+
+    const promptText = `You are FarmSetu AI, a practical Indian agricultural research assistant helping farmers with text questions.
+
+Farmer Question Context:
+- Topic: ${req.topic}
+- Crop (if specified): ${req.crop || 'Infer from question or mark general farming'}
+- Location: ${req.district}, ${req.state}
+- Weather Context: ${req.weatherSummary || 'Not provided'}
+- Target Response Language: ${LANG_LABEL[req.language]}
+- Question: "${req.question}"
+${knowledgeContext}
+
+STRICT RULES:
+1. Respond in ${LANG_LABEL[req.language]} for every human-readable field while preserving exact schema enum strings.
+2. Provide at least TWO practical, scientifically grounded options:
+   - optionA (label: "Solution A"): Organic / low-cost / cultural farm-level practice.
+   - optionB (label: "Solution B"): Conventional / soil-test / KVK-guided IPM or nutrient option.
+3. Explicitly state uncertainty and what cannot be confirmed from text alone (uncertaintyDisclosure), plus when to escalate to nearest KVK / SAU officer.
+4. NEVER invent chemical pesticide dosages, tank-mix ratios, or fertilizer application quantities without verified lab/KVK testing.
+5. Cite reliable Indian agricultural bodies (ICAR, KVK, State Agricultural Universities, CIBRC, IISS).
+6. Include realistic estimated costs in INR per acre.`;
+
+    const abortCtrl = new AbortController();
+    try {
+      const interaction = await runWithTimeout(
+        ai.interactions.create({
+          model: PRIMARY_MODEL,
+          system_instruction:
+            'You are a senior Indian ICAR Agronomist and Plant Health Advisor on FarmSetu. Give honest, practical, safe two-option guidance without fabricating chemical doses or guaranteed yields.',
+          input: promptText,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: ASK_ASSISTANT_SCHEMA,
+          },
+        }),
+        GEMINI_REQUEST_TIMEOUT_MS,
+        abortCtrl
+      );
+
+      const rawText = interaction.output_text?.trim();
+      if (!rawText) throw new Error('EMPTY_AI_RESPONSE');
+      const parsed = extractJsonObject(rawText) as Omit<
+        AskAssistantResult,
+        'success' | 'analysisMode' | 'modelUsed' | 'latencyMs'
+      >;
+      if (!parsed?.answerSummary || !parsed?.optionA?.title || !parsed?.optionB?.title) {
+        throw new Error('INVALID_AI_RESPONSE');
+      }
+      return {
+        ...parsed,
+        success: true,
+        analysisMode: 'live_ai',
+        modelUsed: PRIMARY_MODEL,
+        latencyMs: Date.now() - tStart,
+      };
+    } catch (err) {
+      throw classifyGeminiError(err);
+    }
+  }
+
+  async translateBatch(
+    texts: string[],
+    targetLanguage: SupportedLanguage
+  ): Promise<string[]> {
+    if (targetLanguage === 'en' || texts.length === 0) {
+      return texts;
+    }
+    if (!this.isConfigured()) {
+      throw new DiagnosisAiError('API_NOT_CONFIGURED', 503, 'GEMINI_API_KEY is not configured.', false);
+    }
+    const ai = createGeminiClient();
+    const indexedInput = texts.map((text, index) => ({ index, text }));
+
+    const promptText = `Translate the following Indian agricultural UI/article snippets into ${LANG_LABEL[targetLanguage]}.
+Rules:
+- Keep technical terms (like ICAR, KVK, NPK, pH, EC, dS/m, ppm, INR) clear and familiar to Indian farmers.
+- Preserve meaning accurately without adding claims, pesticide dosages, or extra sentences.
+- Return translations matching exact index values.
+
+Input JSON:
+${JSON.stringify(indexedInput)}`;
+
+    const abortCtrl = new AbortController();
+    try {
+      const interaction = await runWithTimeout(
+        ai.interactions.create({
+          model: PRIMARY_MODEL,
+          system_instruction:
+            'You are an accurate agricultural translator for English, Hindi, and Marathi. Return exact JSON matching the schema.',
+          input: promptText,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: TRANSLATE_BATCH_SCHEMA,
+          },
+        }),
+        20_000,
+        abortCtrl
+      );
+      const rawText = interaction.output_text?.trim();
+      if (!rawText) throw new Error('EMPTY_AI_RESPONSE');
+      const parsed = extractJsonObject(rawText) as {
+        items?: Array<{ index: number; translatedText: string }>;
+      };
+      const out = [...texts];
+      for (const item of parsed.items || []) {
+        if (
+          typeof item.index === 'number' &&
+          item.index >= 0 &&
+          item.index < texts.length &&
+          typeof item.translatedText === 'string' &&
+          item.translatedText.trim()
+        ) {
+          out[item.index] = item.translatedText.trim();
+        }
+      }
+      return out;
     } catch (err) {
       throw classifyGeminiError(err);
     }

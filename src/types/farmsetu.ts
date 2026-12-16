@@ -220,6 +220,7 @@ export interface ResearchInsightDoc {
   outcomeStatus: 'pending' | 'implemented' | 'partially_implemented' | 'unsuccessful' | 'resolved' | 'persists';
   isAnonymised: boolean;
   containsPii: boolean;
+  consentWithdrawn: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -289,3 +290,63 @@ export interface AuditLogDoc {
   details?: string;
   createdAt?: unknown;
 }
+
+export interface AskAssistantResult {
+  success: boolean;
+  analysisMode: 'live_ai' | 'demo_sample';
+  modelUsed: string;
+  latencyMs?: number;
+  cropIdentified: string;
+  answerSummary: string;
+  likelyCauses: Array<{
+    cause: string;
+    likelihood: 'likely' | 'possible' | 'uncertain';
+    reason: string;
+  }>;
+  uncertaintyDisclosure: string;
+  optionA: SolutionDetail;
+  optionB: SolutionDetail;
+  preventiveMeasures: string[];
+  kvkEscalationReason: string;
+  safetyNotice: string;
+  references: string[];
+  weather?: WeatherSnapshot;
+}
+
+export type BlogCategory =
+  | 'Organic farming'
+  | 'Crop disease management'
+  | 'Cotton farming'
+  | 'Soybean farming'
+  | 'Vegetable farming'
+  | 'Soil health'
+  | 'Water management'
+  | 'Modern agricultural technology'
+  | 'Low-cost farming'
+  | 'Government schemes'
+  | 'Alternative crops'
+  | 'Farm business and value addition';
+
+export interface BlogArticleDoc {
+  articleId: string;
+  title: string;
+  titleHi?: string;
+  titleMr?: string;
+  summary: string;
+  summaryHi?: string;
+  summaryMr?: string;
+  content: string;
+  contentHi?: string;
+  contentMr?: string;
+  category: BlogCategory;
+  sourceAttribution: string;
+  sourceUrl?: string;
+  readTimeMinutes: number;
+  isPopular: boolean;
+  status: 'published' | 'draft' | 'archived';
+  authorEmail: string;
+  publishedDate?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
