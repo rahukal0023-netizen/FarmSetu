@@ -470,6 +470,12 @@ service cloud.firestore {
       allow create, update, delete: if isSuperAdmin();
     }
 
+    // Separate Monthly Market Price Aggregates (public read; Super Admin write only)
+    match /market_monthly_aggregates/{aggId} {
+      allow get, list: if true;
+      allow create, update, delete: if isSuperAdmin();
+    }
+
     // Market Sync Logs (Super Admin only)
     match /market_sync_logs/{logId} {
       allow get, list, create, update, delete: if isSuperAdmin();

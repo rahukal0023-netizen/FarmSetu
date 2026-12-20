@@ -344,17 +344,39 @@ export const AdminOpsPanel: React.FC<AdminOpsPanelProps> = ({ language }) => {
               {syncingTarget === 'market' ? ops.syncing : ops.syncMarketBtn}
             </button>
           </div>
-          <div className="text-xs space-y-1">
-            <p className="font-semibold text-[#18291E]">
-              {ops.apiKeyLabel}:{' '}
-              <span className="font-normal text-[#4E5D52]">
-                {syncData?.market.configured ? ops.yes : ops.optionalMissing}
-              </span>
-            </p>
+          <div className="text-xs space-y-2">
             <p className="text-[#4E5D52]">{syncData?.market.message}</p>
-            <p className="font-mono-tabular text-[11px] text-[#607064]">
-              {ops.storedRecords}: {syncData?.market.recordCount ?? 0} · {syncData?.intervalsMinutes.market ?? 60}m
-            </p>
+            <div className="grid grid-cols-2 gap-2 font-mono-tabular text-[11px]">
+              <div className="rounded-lg bg-[#FAF9F5] border border-[#ECEFE8] p-2">
+                <p className="text-[#607064]">Daily / Monthly</p>
+                <p className="font-bold text-[#18291E]">
+                  {syncData?.market.dailyCount ?? syncData?.market.recordCount ?? 0} / {syncData?.market.monthlyCount ?? 0}
+                </p>
+              </div>
+              <div className="rounded-lg bg-[#FAF9F5] border border-[#ECEFE8] p-2">
+                <p className="text-[#607064]">Latest Obs Date</p>
+                <p className="font-bold text-[#166534]">
+                  {syncData?.market.latestMarketObservationDate || '—'}
+                </p>
+              </div>
+            </div>
+            <div className="text-[11px] text-[#607064] font-mono-tabular space-y-0.5">
+              <p>Last Sync: {syncData?.market.lastSyncAt ? new Date(syncData.market.lastSyncAt).toLocaleString(locale) : '—'}</p>
+              <p>Source Published: {syncData?.market.latestSourcePublicationDate || '—'}</p>
+              <p>Corrections: {syncData?.market.correctionsApplied ?? 0} · Schedule: daily ({Math.round((syncData?.intervalsMinutes.market ?? 1440) / 60)}h)</p>
+            </div>
+            {syncData?.market.sources && syncData.market.sources.length > 0 && (
+              <div className="space-y-1 pt-1 border-t border-[#ECEFE8]">
+                {syncData.market.sources.map((src) => (
+                  <div key={src.id} className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-semibold text-[#18291E] truncate">{src.name}</span>
+                    <span className="font-mono-tabular text-[#4E5D52] shrink-0">
+                      {src.status} · {src.recordCount}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </section>
       </div>

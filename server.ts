@@ -41,11 +41,13 @@ import {
 import {
   compareMarketOptions,
   computeMarketHistory,
+  getAllMarketSourcesHealth,
+  getMarketMetadata,
   getMarketSyncStatus,
   getSellingIntelligenceProfiles,
   importVerifiedMarketRecords,
   queryMarketPrices,
-  syncAgmarknetMarketPrices,
+  syncAllMarketSources,
 } from './server/services/marketSyncService.ts';
 import {
   createResearchRequestRecord,
@@ -223,12 +225,28 @@ async function startServer() {
     res.json(getMarketSyncStatus());
   });
 
+  app.get('/api/market/sources', (_req, res) => {
+    const status = getMarketSyncStatus();
+    res.json({
+      sources: getAllMarketSourcesHealth(),
+      lastSyncAt: status.lastSyncAt,
+      latestSourcePublicationDate: status.latestSourcePublicationDate,
+      latestMarketObservationDate: status.latestMarketObservationDate,
+      dailyCount: status.dailyCount,
+      monthlyCount: status.monthlyCount,
+    });
+  });
+
+  app.get('/api/market/metadata', rateLimitMiddleware, (_req, res) => {
+    res.json(getMarketMetadata());
+  });
+
   app.get('/api/market/prices', rateLimitMiddleware, (req, res) => {
     const commodity = typeof req.query.commodity === 'string' ? req.query.commodity.slice(0, 80) : undefined;
     const state = typeof req.query.state === 'string' ? req.query.state.slice(0, 80) : undefined;
     const district = typeof req.query.district === 'string' ? req.query.district.slice(0, 80) : undefined;
     const mandi = typeof req.query.mandi === 'string' ? req.query.mandi.slice(0, 100) : undefined;
-    const limit = Number(req.query.limit) || 60;
+    const limit = Number(req.query.limit) || 80;
     res.json({
       status: getMarketSyncStatus(),
       ...queryMarketPrices({ commodity, state, district, mandi, limit }),
@@ -241,12 +259,21 @@ async function startServer() {
     const district = typeof req.query.district === 'string' ? req.query.district.slice(0, 80) : undefined;
     const mandi = typeof req.query.mandi === 'string' ? req.query.mandi.slice(0, 100) : undefined;
     const range = typeof req.query.range === 'string' ? req.query.range.slice(0, 4) : undefined;
+    const granRaw = String(req.query.granularity || 'auto');
+    const granularity: 'auto' | 'daily' | 'monthly' =
+      granRaw === 'daily' || granRaw === 'monthly' ? granRaw : 'auto';
     const daysRaw = Number(req.query.days);
     const days: 7 | 30 | 90 = daysRaw === 7 ? 7 : daysRaw === 90 ? 90 : 30;
+    const syncStatus = getMarketSyncStatus();
     res.json({
-      status: getMarketSyncStatus(),
+      status: syncStatus,
       commodity,
-      ...computeMarketHistory({ commodity, state, district, mandi, range, days }),
+      timestamps: {
+        lastSyncAt: syncStatus.lastSyncAt,
+        latestSourcePublicationDate: syncStatus.latestSourcePublicationDate,
+        latestMarketObservationDate: syncStatus.latestMarketObservationDate,
+      },
+      ...computeMarketHistory({ commodity, state, district, mandi, range, days, granularity }),
     });
   });
 
@@ -1062,7 +1089,9 @@ async function startServer() {
           result.weather = 'completed';
         }
         if (target === 'market' || target === 'all') {
-          result.market = await runMarketSyncCycle();
+          result.market = await runMarketSyncCycle({
+            adminIdToken: req.adminUser?.idToken,
+          });
         }
         res.json({
           ok: true,
@@ -1073,6 +1102,31 @@ async function startServer() {
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Manual sync failed.';
         recordAppError('admin_sync', msg);
+        res.status(500).json({ error: msg });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/market-sync',
+    rateLimitMiddleware,
+    requireAdminRole(['super_admin']),
+    async (req: AdminRequest, res: Response) => {
+      try {
+        const body = (req.body || {}) as Record<string, unknown>;
+        const stateFilter = typeof body.state === 'string' && body.state.trim() ? body.state.trim().slice(0, 80) : 'Maharashtra';
+        const outcome = await syncAllMarketSources({
+          state: stateFilter,
+          adminIdToken: req.adminUser?.idToken,
+        });
+        res.json({
+          ok: true,
+          ...outcome,
+          status: getMarketSyncStatus(),
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Market source sync failed.';
+        recordAppError('admin_market_sync', msg);
         res.status(500).json({ error: msg });
       }
     }
@@ -1097,7 +1151,11 @@ async function startServer() {
           typeof body.source === 'string' && body.source.trim()
             ? body.source.trim().slice(0, 80)
             : 'Admin Verified Entry';
-        const outcome = importVerifiedMarketRecords(body.records, source);
+        const outcome = await importVerifiedMarketRecords(
+          body.records,
+          source,
+          req.adminUser?.idToken
+        );
         res.json({
           ok: true,
           ...outcome,
@@ -1148,9 +1206,13 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`FarmSetu server running on http://0.0.0.0:${PORT}`);
     startBackgroundSyncScheduler();
+  });
+  httpServer.on('error', (err) => {
+    console.error(`FarmSetu server failed to bind port ${PORT}:`, err);
+    process.exit(1);
   });
 }
 

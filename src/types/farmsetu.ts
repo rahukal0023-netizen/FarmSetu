@@ -403,6 +403,26 @@ export type MoreToolId =
 
 // --- Crop Price Trends & Market Outlook (Historical & Verified Records) ---
 export type MarketRangeKey = '1m' | '3m' | '6m' | '1y' | '3y';
+export type MarketTrendDirection = 'upward' | 'downward' | 'sideways' | 'insufficient';
+
+export interface MarketSourceHealth {
+  id: 'agmarknet_data_gov' | 'ceda_ashoka' | 'enam_portal' | 'admin_verified';
+  name: string;
+  docsUrl: string;
+  accessMode: 'api_key_full' | 'public_sample' | 'auth_required' | 'manual_import';
+  status: 'available' | 'public_sample' | 'not_configured' | 'auth_required' | 'error';
+  configured: boolean;
+  requiresKey: boolean;
+  envVarName: string | null;
+  message: string;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  latestSourcePublicationDate: string | null;
+  lastHttpStatus: number | null;
+  lastError: string | null;
+  recordCount: number;
+  resourceId?: string;
+}
 
 export interface MarketPriceRecord {
   id: string;
@@ -415,20 +435,28 @@ export interface MarketPriceRecord {
   minPriceInr: number;
   maxPriceInr: number;
   modalPriceInr: number;
+  arrivalQuantityTonnes?: number | null;
   unit: string;
+  standardizedUnit?: 'INR/quintal';
   arrivalDate: string;
-  source: 'AGMARKNET (data.gov.in)' | 'eNAM Portal' | 'Admin Verified Entry';
+  observationDate?: string;
+  granularity?: 'daily' | 'monthly';
+  source: string;
+  sourceId?: string;
+  sourcePublicationDate?: string | null;
   dataStatus: 'live' | 'cached' | 'historical';
   fetchedAt: string;
 }
 
 export interface MarketHistoryPoint {
   date: string;
+  granularity?: 'daily' | 'monthly';
   openPriceInr: number;
   closePriceInr: number;
   avgModalPriceInr: number;
   minPriceInr: number;
   maxPriceInr: number;
+  arrivalQuantityTonnes?: number | null;
   sampleCount: number;
 }
 
@@ -439,6 +467,15 @@ export interface MarketSeasonalityPoint {
   sampleCount: number;
 }
 
+export interface MarketCoveragePeriod {
+  from: string | null;
+  to: string | null;
+  distinctDates: number;
+  distinctMonths: number;
+  recordCount: number;
+  granularity: 'daily' | 'monthly';
+}
+
 export interface MarketHistoryStats {
   avgInr: number | null;
   minInr: number | null;
@@ -447,14 +484,24 @@ export interface MarketHistoryStats {
   latestInr: number | null;
   movementInr: number | null;
   movementPct: number | null;
+  momChangePct?: number | null;
+  yoyChangePct?: number | null;
   volatilityPct: number | null;
+  trendDirection?: MarketTrendDirection;
   tradingDates: number;
   hasOhlcSpread: boolean;
 }
 
 export interface MarketOutlookSummary {
   available: boolean;
+  message?: string;
   confidence: 'high' | 'moderate' | 'low' | 'unavailable';
+  confidenceLevel?: 'high' | 'moderate' | 'low' | 'unavailable';
+  forecastPeriod?: string;
+  historicalCoverage?: MarketCoveragePeriod;
+  methodUsed?: string;
+  assumptions?: string[];
+  marketRisks?: string[];
   historicalMinInr: number | null;
   historicalMaxInr: number | null;
   historicalAvgInr: number | null;
@@ -464,6 +511,7 @@ export interface MarketOutlookSummary {
   tradingDates: number;
   volatilityPct: number | null;
   methodologyKey: 'iqr_historical' | 'insufficient_history';
+  arrivalContext?: string | null;
 }
 
 export type SellingSignal =
@@ -484,6 +532,7 @@ export interface MarketComparisonRow {
   movementPct: number | null;
   recordCount: number;
   latestDate: string;
+  sourceName?: string;
 }
 
 export interface SellingIntelligenceProfile {
@@ -505,22 +554,31 @@ export interface MarketSyncStatus {
   configured: boolean;
   provider: string;
   resourceId: string;
-  status: 'live' | 'not_configured' | 'cached' | 'error';
+  status: 'live' | 'public_sample' | 'not_configured' | 'cached' | 'error';
   message: string;
   lastAttemptAt: string | null;
   lastSuccessAt: string | null;
+  lastSyncAt?: string | null;
+  latestSourcePublicationDate?: string | null;
+  latestMarketObservationDate?: string | null;
   freshnessMinutes: number;
   recordCount: number;
+  dailyCount?: number;
+  monthlyCount?: number;
+  correctionsApplied?: number;
   lastError: string | null;
+  sources?: MarketSourceHealth[];
 }
 
 export interface MarketSyncLogEntry {
   logId: string;
   source: string;
-  status: 'success' | 'not_configured' | 'failed';
+  status: 'success' | 'not_configured' | 'auth_required' | 'failed';
   recordsFetched: number;
   recordsStored: number;
+  recordsUpdated?: number;
   duplicatesSkipped: number;
+  sourcePublicationDate?: string | null;
   message: string;
   timestamp: string;
 }

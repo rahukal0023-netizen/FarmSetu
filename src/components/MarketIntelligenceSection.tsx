@@ -51,8 +51,23 @@ interface MarketHistoryResponse {
   status: MarketSyncStatus;
   commodity: string;
   range: MarketRangeKey;
+  granularity?: 'daily' | 'monthly';
   points: MarketHistoryPoint[];
   stats: MarketHistoryStats;
+  coveragePeriod?: {
+    from: string | null;
+    to: string | null;
+    distinctDates: number;
+    distinctMonths: number;
+    recordCount: number;
+    granularity: 'daily' | 'monthly';
+  };
+  sourcesUsed?: string[];
+  timestamps?: {
+    lastSyncAt: string | null;
+    latestSourcePublicationDate: string | null;
+    latestMarketObservationDate: string | null;
+  };
   monthlySeasonality: MarketSeasonalityPoint[];
   outlook: MarketOutlookSummary;
   signal: SellingSignal;
@@ -85,27 +100,50 @@ interface PriceChartProps {
   mode: 'line' | 'ohlc';
   locale: string;
   tapHint: string;
+  historicalAvg?: number | null;
+  outlook?: MarketOutlookSummary | null;
+  historicalSeriesLabel: string;
+  projectedBandLabel: string;
 }
 
-const HistoricalPriceSvgChart: React.FC<PriceChartProps> = ({ points, mode, locale, tapHint }) => {
+const HistoricalPriceSvgChart: React.FC<PriceChartProps> = ({
+  points,
+  mode,
+  locale,
+  tapHint,
+  historicalAvg,
+  outlook,
+  historicalSeriesLabel,
+  projectedBandLabel,
+}) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   if (points.length === 0) return null;
 
+  const hasProjectedBand = Boolean(
+    outlook?.available &&
+      outlook.indicativeLowInr !== null &&
+      outlook.indicativeHighInr !== null
+  );
+
   const width = 760;
-  const height = 260;
-  const padLeft = 58;
-  const padRight = 18;
-  const padTop = 20;
-  const padBottom = 38;
+  const height = 270;
+  const padLeft = 62;
+  const padRight = hasProjectedBand ? 88 : 20;
+  const padTop = 22;
+  const padBottom = 40;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
   const allLows = points.map((p) => (mode === 'ohlc' ? p.minPriceInr : p.avgModalPriceInr));
   const allHighs = points.map((p) => (mode === 'ohlc' ? p.maxPriceInr : p.avgModalPriceInr));
+  if (hasProjectedBand && outlook?.indicativeLowInr !== null && outlook?.indicativeHighInr !== null) {
+    allLows.push(outlook!.indicativeLowInr!);
+    allHighs.push(outlook!.indicativeHighInr!);
+  }
   const rawMin = Math.min(...allLows);
   const rawMax = Math.max(...allHighs);
-  const padRange = Math.max(50, Math.round((rawMax - rawMin) * 0.12));
+  const padRange = Math.max(50, Math.round((rawMax - rawMin) * 0.14));
   const yMin = Math.max(0, rawMin - padRange);
   const yMax = rawMax + padRange;
   const ySpan = Math.max(1, yMax - yMin);
@@ -127,15 +165,35 @@ const HistoricalPriceSvgChart: React.FC<PriceChartProps> = ({ points, mode, loca
   const activePoint = hoverIdx !== null && points[hoverIdx] ? points[hoverIdx] : points[points.length - 1];
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#3B4C40] bg-[#FAF9F5] border border-[#E3E6DE] rounded-xl px-3 py-2">
         <div className="font-mono-tabular flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="font-bold text-[#18291E]">{activePoint.date}</span>
           <span>Modal: {formatInr(activePoint.avgModalPriceInr, locale)}</span>
           <span>Min: {formatInr(activePoint.minPriceInr, locale)}</span>
           <span>Max: {formatInr(activePoint.maxPriceInr, locale)}</span>
+          <span className="text-[#607064]">n={activePoint.sampleCount}</span>
         </div>
         <span className="text-[11px] text-[#607064]">{tapHint}</span>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-4 text-[11px] text-[#3B4C40]">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="inline-block w-4 h-0.5 bg-[#166534]" />
+          <span>{historicalSeriesLabel}</span>
+        </span>
+        {historicalAvg !== null && historicalAvg !== undefined && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block w-4 border-t border-dashed border-[#4E5D52]" />
+            <span>Avg: {formatInr(historicalAvg, locale)}</span>
+          </span>
+        )}
+        {hasProjectedBand && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block w-3.5 h-2.5 rounded-sm bg-[#FEF3C7] border border-dashed border-[#B45309]" />
+            <span>{projectedBandLabel}</span>
+          </span>
+        )}
       </div>
 
       <div className="w-full overflow-x-auto">
@@ -154,7 +212,7 @@ const HistoricalPriceSvgChart: React.FC<PriceChartProps> = ({ points, mode, loca
                 <line
                   x1={padLeft}
                   y1={y}
-                  x2={width - padRight}
+                  x2={width - (hasProjectedBand ? 18 : padRight)}
                   y2={y}
                   stroke="#E3E6DE"
                   strokeDasharray="3 3"
@@ -173,6 +231,20 @@ const HistoricalPriceSvgChart: React.FC<PriceChartProps> = ({ points, mode, loca
             );
           })}
 
+          {/* Historical Average Reference Line */}
+          {historicalAvg !== null && historicalAvg !== undefined && Number.isFinite(historicalAvg) && (
+            <line
+              x1={padLeft}
+              y1={yFor(historicalAvg)}
+              x2={padLeft + plotW}
+              y2={yFor(historicalAvg)}
+              stroke="#4E5D52"
+              strokeWidth="1.2"
+              strokeDasharray="5 4"
+              strokeOpacity="0.7"
+            />
+          )}
+
           {mode === 'line' ? (
             <>
               {areaPath && <path d={areaPath} fill="#166534" fillOpacity="0.08" />}
@@ -189,7 +261,7 @@ const HistoricalPriceSvgChart: React.FC<PriceChartProps> = ({ points, mode, loca
                   key={p.date}
                   cx={xFor(i)}
                   cy={yFor(p.avgModalPriceInr)}
-                  r={hoverIdx === i ? 5.5 : 3}
+                  r={hoverIdx === i ? 6 : points.length === 1 ? 7 : 3.2}
                   fill={hoverIdx === i ? '#14532D' : '#166534'}
                   stroke="#ffffff"
                   strokeWidth="1.5"
@@ -206,7 +278,7 @@ const HistoricalPriceSvgChart: React.FC<PriceChartProps> = ({ points, mode, loca
               const boxTop = Math.min(yOpen, yModal);
               const boxH = Math.max(4, Math.abs(yOpen - yModal));
               const isUp = p.closePriceInr >= p.openPriceInr;
-              const colW = Math.min(18, Math.max(6, Math.floor(plotW / Math.max(points.length * 2, 1))));
+              const colW = Math.min(20, Math.max(6, Math.floor(plotW / Math.max(points.length * 2, 1))));
               return (
                 <g key={p.date}>
                   <line x1={x} y1={yHigh} x2={x} y2={yLow} stroke={isUp ? '#166534' : '#B45309'} strokeWidth="1.8" />
@@ -224,6 +296,42 @@ const HistoricalPriceSvgChart: React.FC<PriceChartProps> = ({ points, mode, loca
             })
           )}
 
+          {/* Visually Distinct Indicative Outlook Band (Right Side, Dashed Amber) */}
+          {hasProjectedBand && outlook?.indicativeLowInr !== null && outlook?.indicativeHighInr !== null && (
+            <g>
+              <line
+                x1={padLeft + plotW + 6}
+                y1={padTop}
+                x2={padLeft + plotW + 6}
+                y2={padTop + plotH}
+                stroke="#CBD5C5"
+                strokeDasharray="3 3"
+              />
+              <rect
+                x={padLeft + plotW + 12}
+                y={yFor(outlook!.indicativeHighInr!)}
+                width={58}
+                height={Math.max(8, yFor(outlook!.indicativeLowInr!) - yFor(outlook!.indicativeHighInr!))}
+                rx="4"
+                fill="#FEF3C7"
+                fillOpacity="0.85"
+                stroke="#B45309"
+                strokeWidth="1.5"
+                strokeDasharray="4 3"
+              />
+              <text
+                x={padLeft + plotW + 41}
+                y={height - 12}
+                textAnchor="middle"
+                fontSize="9.5"
+                fontWeight="600"
+                fill="#92400E"
+              >
+                Outlook
+              </text>
+            </g>
+          )}
+
           {/* X axis labels */}
           {points.map((p, i) => {
             if (i !== 0 && i !== points.length - 1 && i % xStep !== 0) return null;
@@ -237,7 +345,7 @@ const HistoricalPriceSvgChart: React.FC<PriceChartProps> = ({ points, mode, loca
                 fill="#607064"
                 className="font-mono-tabular"
               >
-                {p.date.slice(5)}
+                {p.granularity === 'monthly' ? p.date.slice(0, 7) : p.date.slice(5)}
               </text>
             );
           })}
@@ -289,9 +397,11 @@ export const MarketIntelligenceSection: React.FC<MarketIntelligenceSectionProps>
 
   const [commodityFilter, setCommodityFilter] = useState('');
   const [stateFilter, setStateFilter] = useState('');
+  const [stateInitialized, setStateInitialized] = useState(false);
   const [districtFilter, setDistrictFilter] = useState('');
   const [mandiFilter, setMandiFilter] = useState('');
-  const [range, setRange] = useState<MarketRangeKey>('1y');
+  const [range, setRange] = useState<MarketRangeKey>('1m');
+  const [granularity, setGranularity] = useState<'auto' | 'daily' | 'monthly'>('auto');
   const [chartMode, setChartMode] = useState<'line' | 'ohlc'>('line');
   const [loading, setLoading] = useState(false);
 
@@ -317,6 +427,7 @@ export const MarketIntelligenceSection: React.FC<MarketIntelligenceSectionProps>
 
       const histQs = new URLSearchParams(qs);
       histQs.set('range', range);
+      histQs.set('granularity', granularity);
 
       const cmpQs = new URLSearchParams();
       if (commodityFilter.trim()) cmpQs.set('commodity', commodityFilter.trim());
@@ -337,6 +448,14 @@ export const MarketIntelligenceSection: React.FC<MarketIntelligenceSectionProps>
         setStates(pd.states || []);
         setDistricts(pd.districts || []);
         setMandis(pd.mandis || []);
+        if (!stateInitialized && (pd.states || []).length > 0) {
+          setStateInitialized(true);
+          if (defaultState && pd.states.includes(defaultState)) {
+            setStateFilter(defaultState);
+          } else if (pd.states.includes('Maharashtra')) {
+            setStateFilter('Maharashtra');
+          }
+        }
       }
       if (histResp.ok) {
         const hd = (await histResp.json()) as MarketHistoryResponse;
@@ -358,7 +477,7 @@ export const MarketIntelligenceSection: React.FC<MarketIntelligenceSectionProps>
     } finally {
       setLoading(false);
     }
-  }, [commodityFilter, stateFilter, districtFilter, mandiFilter, range, chartMode]);
+  }, [commodityFilter, stateFilter, districtFilter, mandiFilter, range, granularity, chartMode, stateInitialized, defaultState]);
 
   useEffect(() => {
     loadMarketData();
@@ -450,30 +569,84 @@ export const MarketIntelligenceSection: React.FC<MarketIntelligenceSectionProps>
           </div>
         </div>
 
-        {/* Calm Optional Data Source Strip (Task 8 — NO alarming missing-key error) */}
-        <div className="rounded-2xl border border-[#DCE2D7] bg-white px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-          <div className="space-y-0.5">
-            <p className="font-semibold text-[#18291E] flex items-center gap-1.5">
-              <Info className="w-3.5 h-3.5 text-[#166534]" />
-              <span>{m.sourceStripTitle}</span>
-            </p>
-            <p className="text-[#4E5D52]">
-              {status?.configured ? m.sourceAutoSyncConnected : m.sourceAutoSyncNote}
-            </p>
+        {/* Source Availability & 3 Distinct Timestamps Strip */}
+        <div className="rounded-2xl border border-[#DCE2D7] bg-white px-4 py-3.5 space-y-3 text-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <p className="font-semibold text-[#18291E] flex items-center gap-1.5">
+                <Info className="w-3.5 h-3.5 text-[#166534]" />
+                <span>{m.sourceStripTitle}</span>
+              </p>
+              <p className="text-[#4E5D52]">
+                {status?.configured ? m.sourceAutoSyncConnected : m.sourceAutoSyncNote}
+              </p>
+            </div>
+            <div className="text-[#3B4C40] font-mono-tabular shrink-0 flex flex-wrap gap-x-3 gap-y-1">
+              <span>
+                {m.granularityDaily}: <strong className="text-[#18291E]">{status?.dailyCount ?? status?.recordCount ?? 0}</strong>
+              </span>
+              <span>
+                {m.granularityMonthly}: <strong className="text-[#18291E]">{status?.monthlyCount ?? 0}</strong>
+              </span>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#3B4C40] font-mono-tabular shrink-0">
-            <span>
-              {m.sourceRecordsLabel}: <strong className="text-[#18291E]">{status?.recordCount ?? 0}</strong>
-            </span>
-            <span>
-              {m.sourceLastUpdatedLabel}:{' '}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-[#ECEFE8] font-mono-tabular">
+            <div className="rounded-lg bg-[#FAF9F5] px-3 py-2 flex items-center justify-between gap-2">
+              <span className="text-[#607064]">{m.tsLastSync}</span>
               <strong className="text-[#18291E]">
-                {status?.lastSuccessAt
-                  ? new Date(status.lastSuccessAt).toLocaleDateString(locale)
+                {status?.lastSyncAt || status?.lastSuccessAt
+                  ? new Date(status.lastSyncAt || status.lastSuccessAt!).toLocaleString(locale)
                   : m.notUpdatedYet}
               </strong>
-            </span>
+            </div>
+            <div className="rounded-lg bg-[#FAF9F5] px-3 py-2 flex items-center justify-between gap-2">
+              <span className="text-[#607064]">{m.tsSourcePublished}</span>
+              <strong className="text-[#18291E]">
+                {status?.latestSourcePublicationDate
+                  ? new Date(status.latestSourcePublicationDate).toLocaleDateString(locale)
+                  : '—'}
+              </strong>
+            </div>
+            <div className="rounded-lg bg-[#FAF9F5] px-3 py-2 flex items-center justify-between gap-2">
+              <span className="text-[#607064]">{m.tsLatestObservation}</span>
+              <strong className="text-[#166534]">
+                {status?.latestMarketObservationDate || '—'}
+              </strong>
+            </div>
           </div>
+
+          {status?.sources && status.sources.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {status.sources.map((src) => {
+                const modeLabel =
+                  src.accessMode === 'api_key_full'
+                    ? m.sourceModeFull
+                    : src.accessMode === 'public_sample'
+                    ? m.sourceModeSample
+                    : src.accessMode === 'auth_required'
+                    ? m.sourceModeAuthRequired
+                    : m.sourceModeManual;
+                const badgeCls =
+                  src.status === 'available' || src.status === 'public_sample'
+                    ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#166534]'
+                    : src.status === 'error'
+                    ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+                    : 'bg-[#F8FAFC] border-[#CBD5E1] text-[#475569]';
+                return (
+                  <span
+                    key={src.id}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium ${badgeCls}`}
+                    title={src.message}
+                  >
+                    <strong>{src.name}</strong>
+                    <span className="opacity-80">· {modeLabel}</span>
+                    {src.recordCount > 0 && <span className="font-mono-tabular">({src.recordCount})</span>}
+                  </span>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Data Category Legend (A / B / C) */}
@@ -598,32 +771,32 @@ export const MarketIntelligenceSection: React.FC<MarketIntelligenceSectionProps>
         {activeTab === 'trends' && (
           <div className="space-y-6">
             {/* KPI Summary Cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-              <div className="rounded-xl border border-[#DCE2D7] bg-white p-3.5 space-y-1">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+              <div className="rounded-xl border border-[#DCE2D7] bg-white p-3 space-y-1">
                 <p className="text-[11px] text-[#4E5D52]">{m.stats.avgPrice}</p>
-                <p className="text-lg font-bold font-mono-tabular text-[#18291E]">
+                <p className="text-base font-bold font-mono-tabular text-[#18291E]">
                   {formatInr(stats?.avgInr, locale)}
                 </p>
                 <p className="text-[10px] text-[#607064]">{m.stats.perQtl}</p>
               </div>
-              <div className="rounded-xl border border-[#DCE2D7] bg-white p-3.5 space-y-1">
+              <div className="rounded-xl border border-[#DCE2D7] bg-white p-3 space-y-1">
                 <p className="text-[11px] text-[#4E5D52]">{m.stats.minPrice}</p>
-                <p className="text-lg font-bold font-mono-tabular text-[#18291E]">
+                <p className="text-base font-bold font-mono-tabular text-[#18291E]">
                   {formatInr(stats?.minInr, locale)}
                 </p>
                 <p className="text-[10px] text-[#607064]">{m.stats.perQtl}</p>
               </div>
-              <div className="rounded-xl border border-[#DCE2D7] bg-white p-3.5 space-y-1">
+              <div className="rounded-xl border border-[#DCE2D7] bg-white p-3 space-y-1">
                 <p className="text-[11px] text-[#4E5D52]">{m.stats.maxPrice}</p>
-                <p className="text-lg font-bold font-mono-tabular text-[#18291E]">
+                <p className="text-base font-bold font-mono-tabular text-[#18291E]">
                   {formatInr(stats?.maxInr, locale)}
                 </p>
                 <p className="text-[10px] text-[#607064]">{m.stats.perQtl}</p>
               </div>
-              <div className="rounded-xl border border-[#DCE2D7] bg-white p-3.5 space-y-1">
+              <div className="rounded-xl border border-[#DCE2D7] bg-white p-3 space-y-1">
                 <p className="text-[11px] text-[#4E5D52]">{m.stats.movement}</p>
                 <p
-                  className={`text-lg font-bold font-mono-tabular flex items-center gap-1 ${
+                  className={`text-base font-bold font-mono-tabular flex items-center gap-1 ${
                     stats?.movementPct !== null && stats?.movementPct !== undefined
                       ? stats.movementPct > 0
                         ? 'text-[#166534]'
@@ -635,8 +808,8 @@ export const MarketIntelligenceSection: React.FC<MarketIntelligenceSectionProps>
                 >
                   {stats?.movementPct !== null && stats?.movementPct !== undefined ? (
                     <>
-                      {stats.movementPct > 0 && <TrendingUp className="w-4 h-4" />}
-                      {stats.movementPct < 0 && <TrendingDown className="w-4 h-4" />}
+                      {stats.movementPct > 0 && <TrendingUp className="w-3.5 h-3.5" />}
+                      {stats.movementPct < 0 && <TrendingDown className="w-3.5 h-3.5" />}
                       <span>
                         {stats.movementPct > 0 ? '+' : ''}
                         {stats.movementPct}%
@@ -648,29 +821,78 @@ export const MarketIntelligenceSection: React.FC<MarketIntelligenceSectionProps>
                 </p>
                 <p className="text-[10px] text-[#607064]">{range.toUpperCase()}</p>
               </div>
-              <div className="rounded-xl border border-[#DCE2D7] bg-white p-3.5 space-y-1">
+              <div className="rounded-xl border border-[#DCE2D7] bg-white p-3 space-y-1">
+                <p className="text-[11px] text-[#4E5D52]">{m.stats.momChange}</p>
+                <p className="text-base font-bold font-mono-tabular text-[#18291E]">
+                  {stats?.momChangePct !== null && stats?.momChangePct !== undefined
+                    ? `${stats.momChangePct > 0 ? '+' : ''}${stats.momChangePct}%`
+                    : '—'}
+                </p>
+                <p className="text-[10px] text-[#607064]">MoM</p>
+              </div>
+              <div className="rounded-xl border border-[#DCE2D7] bg-white p-3 space-y-1">
+                <p className="text-[11px] text-[#4E5D52]">{m.stats.yoyChange}</p>
+                <p className="text-base font-bold font-mono-tabular text-[#18291E]">
+                  {stats?.yoyChangePct !== null && stats?.yoyChangePct !== undefined
+                    ? `${stats.yoyChangePct > 0 ? '+' : ''}${stats.yoyChangePct}%`
+                    : '—'}
+                </p>
+                <p className="text-[10px] text-[#607064]">YoY</p>
+              </div>
+              <div className="rounded-xl border border-[#DCE2D7] bg-white p-3 space-y-1">
                 <p className="text-[11px] text-[#4E5D52]">{m.stats.volatility}</p>
-                <p className="text-lg font-bold font-mono-tabular text-[#18291E]">
+                <p className="text-base font-bold font-mono-tabular text-[#18291E]">
                   {stats?.volatilityPct !== null && stats?.volatilityPct !== undefined
                     ? `${stats.volatilityPct}%`
                     : '—'}
                 </p>
                 <p className="text-[10px] text-[#607064]">CV %</p>
               </div>
-              <div className="rounded-xl border border-[#DCE2D7] bg-white p-3.5 space-y-1">
+              <div className="rounded-xl border border-[#DCE2D7] bg-white p-3 space-y-1">
                 <p className="text-[11px] text-[#4E5D52]">{m.stats.tradingDates}</p>
-                <p className="text-lg font-bold font-mono-tabular text-[#18291E]">
+                <p className="text-base font-bold font-mono-tabular text-[#18291E]">
                   {stats?.tradingDates ?? 0}
                 </p>
-                <p className="text-[10px] text-[#166534]">{s.common.verified}</p>
+                <p className="text-[10px] text-[#166534] capitalize">
+                  {historyData?.granularity === 'monthly' ? m.granularityMonthly : m.granularityDaily}
+                </p>
               </div>
             </div>
 
             {/* Interactive Chart Card */}
             <div className="rounded-2xl border border-[#DCE2D7] bg-white p-4 sm:p-6 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <h2 className="text-base sm:text-lg font-bold text-[#18291E]">{m.chart.title}</h2>
+                <div className="space-y-0.5">
+                  <h2 className="text-base sm:text-lg font-bold text-[#18291E]">{m.chart.title}</h2>
+                  {historyData?.coveragePeriod?.from && (
+                    <p className="text-[11px] text-[#607064] font-mono-tabular">
+                      {m.coverageLabel}: {historyData.coveragePeriod.from} → {historyData.coveragePeriod.to} (
+                      {historyData.coveragePeriod.recordCount} {historyData.coveragePeriod.granularity})
+                    </p>
+                  )}
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  {/* Granularity Selector (strict daily vs monthly separation) */}
+                  <div className="inline-flex rounded-lg border border-[#CED6C8] bg-[#FAF9F5] p-0.5 text-xs">
+                    {(
+                      [
+                        { k: 'auto', lbl: m.granularityAuto },
+                        { k: 'daily', lbl: m.granularityDaily },
+                        { k: 'monthly', lbl: m.granularityMonthly },
+                      ] as const
+                    ).map((g) => (
+                      <button
+                        key={g.k}
+                        type="button"
+                        onClick={() => setGranularity(g.k)}
+                        className={`px-2 py-1 rounded-md font-semibold cursor-pointer ${
+                          granularity === g.k ? 'bg-[#18291E] text-white' : 'text-[#3B4C40]'
+                        }`}
+                      >
+                        {g.lbl}
+                      </button>
+                    ))}
+                  </div>
                   {/* Range Selector */}
                   <div className="inline-flex rounded-lg border border-[#CED6C8] bg-[#FAF9F5] p-0.5 text-xs">
                     {RANGE_OPTIONS.map((opt) => (
@@ -729,6 +951,10 @@ export const MarketIntelligenceSection: React.FC<MarketIntelligenceSectionProps>
                     mode={chartMode}
                     locale={locale}
                     tapHint={m.chart.tapHint}
+                    historicalAvg={stats?.avgInr}
+                    outlook={outlook}
+                    historicalSeriesLabel={m.chart.historicalSeriesLabel}
+                    projectedBandLabel={m.chart.projectedBandLabel}
                   />
                   <p className="text-[11px] text-[#607064]">
                     {chartMode === 'ohlc' ? m.chart.candleNote : m.chart.lineNote}
@@ -833,6 +1059,9 @@ export const MarketIntelligenceSection: React.FC<MarketIntelligenceSectionProps>
                 <p className="text-[11px] text-[#607064] pt-1 font-mono-tabular">
                   {m.stats.tradingDates}: {outlook?.tradingDates ?? 0} / 5
                 </p>
+                {outlook?.arrivalContext && (
+                  <p className="text-[11px] text-[#607064] max-w-xl mx-auto">{outlook.arrivalContext}</p>
+                )}
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -860,12 +1089,47 @@ export const MarketIntelligenceSection: React.FC<MarketIntelligenceSectionProps>
                   </p>
                 </div>
 
-                <div className="md:col-span-2 rounded-2xl border border-[#DCE2D7] bg-white p-5 space-y-2 text-xs sm:text-sm text-[#3B4C40]">
-                  <p className="font-bold text-[#18291E]">{m.outlook.methodology}</p>
-                  <p className="leading-relaxed">
-                    Interquartile range (25th–75th percentile) derived strictly from {outlook.tradingDates} verified
-                    historical mandi trading dates ({range.toUpperCase()} window).
-                  </p>
+                <div className="md:col-span-2 rounded-2xl border border-[#DCE2D7] bg-white p-5 space-y-3 text-xs sm:text-sm text-[#3B4C40]">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <p className="font-bold text-[#18291E]">{m.outlook.forecastPeriodLabel}</p>
+                      <p>{outlook.forecastPeriod || 'Next 14–30 days (indicative)'}</p>
+                    </div>
+                    <div>
+                      <p className="font-bold text-[#18291E]">{m.outlook.dataCoverageLabel}</p>
+                      <p className="font-mono-tabular">
+                        {outlook.historicalCoverage?.from || '—'} → {outlook.historicalCoverage?.to || '—'} (
+                        {outlook.historicalCoverage?.recordCount ?? outlook.tradingDates} records)
+                      </p>
+                    </div>
+                  </div>
+                  <div>
+                    <p className="font-bold text-[#18291E]">{m.outlook.methodUsedLabel}</p>
+                    <p className="leading-relaxed">{outlook.methodUsed}</p>
+                  </div>
+                  {outlook.assumptions && outlook.assumptions.length > 0 && (
+                    <div>
+                      <p className="font-bold text-[#18291E]">{m.outlook.assumptionsLabel}</p>
+                      <ul className="list-disc pl-5 space-y-0.5 text-xs">
+                        {outlook.assumptions.map((a, i) => (
+                          <li key={i}>{a}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {outlook.marketRisks && outlook.marketRisks.length > 0 && (
+                    <div>
+                      <p className="font-bold text-[#18291E]">{m.outlook.marketRisksLabel}</p>
+                      <ul className="list-disc pl-5 space-y-0.5 text-xs">
+                        {outlook.marketRisks.map((r, i) => (
+                          <li key={i}>{r}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {outlook.arrivalContext && (
+                    <p className="text-xs text-[#607064]">{outlook.arrivalContext}</p>
+                  )}
                   <p className="text-xs text-[#92400E] font-medium pt-1">{m.outlook.notGuaranteedNote}</p>
                 </div>
               </div>

@@ -106,6 +106,19 @@ export interface UiStrings {
     sourceRecordsLabel: string;
     sourceLastUpdatedLabel: string;
     notUpdatedYet: string;
+    tsLastSync: string;
+    tsSourcePublished: string;
+    tsLatestObservation: string;
+    granularityDaily: string;
+    granularityMonthly: string;
+    granularityAuto: string;
+    coverageLabel: string;
+    sourcesLabel: string;
+    sourceHealthTitle: string;
+    sourceModeFull: string;
+    sourceModeSample: string;
+    sourceModeAuthRequired: string;
+    sourceModeManual: string;
     tabs: {
       trends: string;
       outlook: string;
@@ -128,9 +141,15 @@ export interface UiStrings {
       minPrice: string;
       maxPrice: string;
       movement: string;
+      momChange: string;
+      yoyChange: string;
       volatility: string;
       tradingDates: string;
       perQtl: string;
+      trendUpward: string;
+      trendDownward: string;
+      trendSideways: string;
+      trendInsufficient: string;
     };
     chart: {
       title: string;
@@ -141,6 +160,8 @@ export interface UiStrings {
       seasonalTitle: string;
       seasonalNeedMore: string;
       tapHint: string;
+      historicalSeriesLabel: string;
+      projectedBandLabel: string;
     };
     legend: {
       verified: string;
@@ -158,6 +179,11 @@ export interface UiStrings {
       factors: string;
       confidence: string;
       methodology: string;
+      forecastPeriodLabel: string;
+      dataCoverageLabel: string;
+      methodUsedLabel: string;
+      assumptionsLabel: string;
+      marketRisksLabel: string;
       confidenceHigh: string;
       confidenceModerate: string;
       confidenceLow: string;
@@ -607,16 +633,29 @@ export const UI_STRINGS: Record<SupportedLanguage, UiStrings> = {
         'Understand historical crop price movements, seasonal patterns and indicative market opportunities.',
       disclaimerTitle: 'Important Market Disclaimer',
       disclaimerText:
-        'Prices and market outlooks displayed by FarmSetu are indicative estimates based on available historical information and market trends. They are not live trading prices, guaranteed selling prices or financial advice. Actual market prices may vary depending on quality, demand, supply, location, season and market conditions. Farmers should independently verify prices with local mandis and buyers before making selling decisions.',
+        'FarmSetu market trends and outlooks are indicative and intended for agricultural planning and research. Historical figures are based on available market records. Future price ranges are estimates and are not guaranteed selling prices or financial advice. Actual prices may differ due to quality, demand, supply, location, weather and market conditions. Farmers should independently verify selling opportunities before making decisions.',
       refreshDataBtn: 'Refresh Data',
-      sourceStripTitle: 'Data Source Information',
+      sourceStripTitle: 'Market Data Sources & Sync Timestamps',
       sourceAutoSyncNote:
-        'Optional automated AGMARKNET daily sync is not connected on this server. Verified historical records uploaded by administrators still power charts, comparisons, and outlook calculations. Check official portals anytime for today’s local quotes.',
+        'Active daily sync uses official AGMARKNET (data.gov.in resource 9ef84268-d588-465a-a308-a864a43d0070) public access plus optional CEDA Ashoka historical archives and admin imports. Zero fabricated prices are shown.',
       sourceAutoSyncConnected:
-        'Connected to optional AGMARKNET feed (data.gov.in) alongside any admin-verified historical records.',
-      sourceRecordsLabel: 'Verified records',
-      sourceLastUpdatedLabel: 'Last updated',
-      notUpdatedYet: 'No sync yet',
+        'Connected to full official market API sync alongside admin-verified historical archives.',
+      sourceRecordsLabel: 'Daily records',
+      sourceLastUpdatedLabel: 'Last sync',
+      notUpdatedYet: 'Pending first sync',
+      tsLastSync: 'Last Sync',
+      tsSourcePublished: 'Source Published',
+      tsLatestObservation: 'Latest Observation',
+      granularityDaily: 'Daily',
+      granularityMonthly: 'Monthly',
+      granularityAuto: 'Auto',
+      coverageLabel: 'Coverage Period',
+      sourcesLabel: 'Source',
+      sourceHealthTitle: 'Configured Market Data Sources',
+      sourceModeFull: 'Full API Access',
+      sourceModeSample: 'Public Sample Access (10 rows/req)',
+      sourceModeAuthRequired: 'API Key Required (HTTP 401)',
+      sourceModeManual: 'Manual Verified Import',
       tabs: {
         trends: 'Price Trends',
         outlook: 'Indicative Outlook',
@@ -628,7 +667,7 @@ export const UI_STRINGS: Record<SupportedLanguage, UiStrings> = {
         state: 'State',
         district: 'District',
         mandi: 'Mandi',
-        searchPlaceholder: 'Search crop (e.g. Soybean, Cotton)...',
+        searchPlaceholder: 'Search crop (e.g. Onion, Soybean, Cotton)...',
         rangeLabel: 'Timeframe',
         chartModeLine: 'Line',
         chartModeCandle: 'Range (OHLC)',
@@ -639,20 +678,28 @@ export const UI_STRINGS: Record<SupportedLanguage, UiStrings> = {
         minPrice: 'Historical Min',
         maxPrice: 'Historical Max',
         movement: 'Price Movement',
-      volatility: 'Volatility',
-        tradingDates: 'Trading Dates',
-        perQtl: '₹/qtl',
+        momChange: 'MoM Change',
+        yoyChange: 'YoY Change',
+        volatility: 'Volatility',
+        tradingDates: 'Observation Dates',
+        perQtl: '₹/quintal',
+        trendUpward: 'Upward',
+        trendDownward: 'Downward',
+        trendSideways: 'Sideways',
+        trendInsufficient: 'Insufficient',
       },
       chart: {
         title: 'Historical Crop Price Chart',
         noDataTitle: 'Verified historical records unavailable for this selection',
         noDataBody:
-          'FarmSetu never generates fictional historical prices. Verified AGMARKNET/APMC records appear here once imported by an administrator or synced via the optional government API. Meanwhile, use the Crop Market Comparison calculator and Selling Intelligence guide for planning.',
+          'FarmSetu never generates fictional historical prices. Verified AGMARKNET/APMC records appear here as daily sync accumulates history or once imported by an administrator. Meanwhile, use the Crop Market Comparison calculator and Selling Intelligence guide for planning.',
         candleNote: 'Vertical bars show daily verified Min–Max spread with modal price markers.',
-        lineNote: 'Line connects daily average modal prices from verified historical records.',
+        lineNote: 'Solid green line connects verified historical modal prices (₹/quintal). Projected range (when supported) appears separately in dashed amber.',
         seasonalTitle: 'Monthly Seasonal Pattern (Verified Records)',
         seasonalNeedMore: 'Seasonal bars appear when verified records span at least 2 calendar months.',
         tapHint: 'Tap or hover any point on the chart to inspect date details.',
+        historicalSeriesLabel: 'Historical Modal Price',
+        projectedBandLabel: 'Indicative Outlook Band',
       },
       legend: {
         verified: 'A. Verified Historical Market Records',
@@ -664,20 +711,25 @@ export const UI_STRINGS: Record<SupportedLanguage, UiStrings> = {
         subtitle:
           'Calculated transparently from verified historical records using descriptive statistics. Never a guaranteed future price.',
         historicalRange: 'Historical Price Range (Min–Max)',
-        estimatedRange: 'Estimated Indicative Range (IQR / ±0.5σ)',
+        estimatedRange: 'Estimated Indicative Range (IQR + trend)',
         recentMovement: 'Recent Price Movement',
         seasonalDemand: 'Seasonal Demand Pattern',
         opportunities: 'Possible Market Opportunities',
         factors: 'Factors Influencing Prices',
         confidence: 'Data Confidence Level',
         methodology: 'Calculation Methodology',
-        confidenceHigh: 'High (60+ trading dates)',
-        confidenceModerate: 'Moderate (15–59 trading dates)',
-        confidenceLow: 'Low (5–14 trading dates)',
-        confidenceUnavailable: 'Unavailable (<5 trading dates)',
-        insufficientTitle: 'Insufficient verified historical records for a numerical outlook',
+        forecastPeriodLabel: 'Forecast Period',
+        dataCoverageLabel: 'Historical Coverage',
+        methodUsedLabel: 'Method Used',
+        assumptionsLabel: 'Key Assumptions',
+        marketRisksLabel: 'Market Risks',
+        confidenceHigh: 'High (30+ periods / 6+ months)',
+        confidenceModerate: 'Moderate (12–29 periods)',
+        confidenceLow: 'Low (5–11 periods)',
+        confidenceUnavailable: 'Unavailable (<5 dates)',
+        insufficientTitle: 'Insufficient data for a reliable outlook.',
         insufficientBody:
-          'At least 5 verified trading dates are required to compute an indicative price range without guessing. FarmSetu refuses to display unsupported numerical forecasts.',
+          'At least 5 distinct verified observation dates are required to compute an indicative price range without guessing. FarmSetu accumulates daily records automatically and never invents numerical forecasts.',
         notGuaranteedNote:
           'Estimated indicative ranges are historical references only—never confirmed current mandi rates or guaranteed profits.',
       },
@@ -1164,16 +1216,29 @@ export const UI_STRINGS: Record<SupportedLanguage, UiStrings> = {
         'फसलों के ऐतिहासिक मूल्य उतार-चढ़ाव, मौसमी पैटर्न और संकेतात्मक बाजार अवसरों को समझें।',
       disclaimerTitle: 'महत्वपूर्ण बाजार अस्वीकरण',
       disclaimerText:
-        'फार्मसेतु द्वारा दिखाए गए भाव और बाजार दृष्टिकोण उपलब्ध ऐतिहासिक जानकारी तथा बाजार रुझानों पर आधारित संकेतात्मक अनुमान हैं। ये लाइव ट्रेडिंग भाव, सुनिश्चित बिक्री मूल्य या वित्तीय सलाह नहीं हैं। वास्तविक मंडी भाव गुणवत्ता, मांग, आपूर्ति, स्थान, मौसम और बाजार परिस्थितियों के अनुसार बदल सकते हैं। बिक्री का निर्णय लेने से पहले किसान स्थानीय मंडियों और खरीदारों से भाव की स्वतंत्र रूप से पुष्टि करें।',
+        'फार्मसेतु के बाजार रुझान और दृष्टिकोण संकेतात्मक हैं तथा कृषि योजना और अनुसंधान के लिए हैं। ऐतिहासिक आंकड़े उपलब्ध बाजार रिकॉर्ड पर आधारित हैं। भविष्य की मूल्य सीमाएं केवल अनुमान हैं और ये सुनिश्चित बिक्री मूल्य या वित्तीय सलाह नहीं हैं। गुणवत्ता, मांग, आपूर्ति, स्थान, मौसम और बाजार परिस्थितियों के कारण वास्तविक भाव भिन्न हो सकते हैं। बिक्री का निर्णय लेने से पहले किसान स्वतंत्र रूप से अवसरों की पुष्टि करें।',
       refreshDataBtn: 'डेटा ताजा करें',
-      sourceStripTitle: 'डेटा स्रोत की जानकारी',
+      sourceStripTitle: 'बाजार डेटा स्रोत एवं सिंक समय',
       sourceAutoSyncNote:
-        'वैकल्पिक स्वचालित AGMARKNET दैनिक सिंक अभी इस सर्वर से जुड़ा नहीं है। व्यवस्थापक द्वारा अपलोड किए गए सत्यापित ऐतिहासिक रिकॉर्ड चार्ट, तुलना और अनुमान के लिए उपयोग होते हैं। आज के स्थानीय भाव के लिए नीचे आधिकारिक पोर्टल देखें।',
+        'दैनिक सिंक आधिकारिक AGMARKNET (data.gov.in संसाधन 9ef84268-d588-465a-a308-a864a43d0070) सार्वजनिक पहुंच तथा वैकल्पिक CEDA अशोक ऐतिहासिक अभिलेखागार व व्यवस्थापक आयात से चलता है। कोई काल्पनिक भाव नहीं दिखाया जाता।',
       sourceAutoSyncConnected:
-        'वैकल्पिक AGMARKNET फ़ीड (data.gov.in) और सत्यापित ऐतिहासिक रिकॉर्ड दोनों जुड़े हैं।',
-      sourceRecordsLabel: 'सत्यापित रिकॉर्ड',
-      sourceLastUpdatedLabel: 'अंतिम अपडेट',
-      notUpdatedYet: 'अभी सिंक नहीं हुआ',
+        'पूर्ण आधिकारिक बाजार API सिंक और व्यवस्थापक द्वारा सत्यापित ऐतिहासिक रिकॉर्ड दोनों जुड़े हैं।',
+      sourceRecordsLabel: 'दैनिक रिकॉर्ड',
+      sourceLastUpdatedLabel: 'अंतिम सिंक',
+      notUpdatedYet: 'पहला सिंक बाकी',
+      tsLastSync: 'अंतिम सिंक',
+      tsSourcePublished: 'स्रोत प्रकाशन',
+      tsLatestObservation: 'नवीनतम मंडी तिथि',
+      granularityDaily: 'दैनिक',
+      granularityMonthly: 'मासिक',
+      granularityAuto: 'ऑटो',
+      coverageLabel: 'डेटा अवधि',
+      sourcesLabel: 'स्रोत',
+      sourceHealthTitle: 'कॉन्फ़िगर किए गए बाजार डेटा स्रोत',
+      sourceModeFull: 'पूर्ण API पहुंच',
+      sourceModeSample: 'सार्वजनिक नमूना पहुंच (10 रिकॉर्ड/अनुरोध)',
+      sourceModeAuthRequired: 'API कुंजी आवश्यक (HTTP 401)',
+      sourceModeManual: 'मैनुअल सत्यापित आयात',
       tabs: {
         trends: 'भाव रुझान',
         outlook: 'संकेतात्मक दृष्टिकोण',
@@ -1185,7 +1250,7 @@ export const UI_STRINGS: Record<SupportedLanguage, UiStrings> = {
         state: 'राज्य',
         district: 'जिला',
         mandi: 'मंडी',
-        searchPlaceholder: 'फसल खोजें (उदा. सोयाबीन, कपास)...',
+        searchPlaceholder: 'फसल खोजें (उदा. प्याज, सोयाबीन, कपास)...',
         rangeLabel: 'समयावधि',
         chartModeLine: 'लाइन चार्ट',
         chartModeCandle: 'रेंज (OHLC)',
@@ -1196,20 +1261,28 @@ export const UI_STRINGS: Record<SupportedLanguage, UiStrings> = {
         minPrice: 'न्यूनतम भाव',
         maxPrice: 'अधिकतम भाव',
         movement: 'भाव परिवर्तन',
+        momChange: 'मासिक बदलाव (MoM)',
+        yoyChange: 'वार्षिक बदलाव (YoY)',
         volatility: 'अस्थिरता',
         tradingDates: 'दर्ज तिथियां',
-        perQtl: '₹/क्विं',
+        perQtl: '₹/क्विंटल',
+        trendUpward: 'ऊर्ध्वगामी',
+        trendDownward: 'नीचे की ओर',
+        trendSideways: 'स्थिर',
+        trendInsufficient: 'अपर्याप्त',
       },
       chart: {
         title: 'ऐतिहासिक फसल भाव चार्ट',
         noDataTitle: 'इस चयन के लिए सत्यापित ऐतिहासिक रिकॉर्ड उपलब्ध नहीं हैं',
         noDataBody:
-          'FarmSetu कभी भी काल्पनिक या नकली ऐतिहासिक भाव नहीं बनाता। जब व्यवस्थापक सत्यापित AGMARKNET/APMC रिकॉर्ड जोड़ते हैं या वैकल्पिक सरकारी API जुड़ता है, तब चार्ट यहाँ दिखेगा। तब तक तुलना कैलकुलेटर और बिक्री मार्गदर्शन का उपयोग करें।',
+          'FarmSetu कभी भी काल्पनिक या नकली ऐतिहासिक भाव नहीं बनाता। दैनिक सिंक से डेटा संचित होने या व्यवस्थापक द्वारा सत्यापित AGMARKNET/APMC रिकॉर्ड जोड़ने पर चार्ट यहाँ दिखेगा। तब तक तुलना कैलकुलेटर और बिक्री मार्गदर्शन का उपयोग करें।',
         candleNote: 'ऊर्ध्वाधर पट्टियां दिन का सत्यापित न्यूनतम–अधिकतम अंतर और मोडल भाव दिखाती हैं।',
-        lineNote: 'यह रेखा सत्यापित ऐतिहासिक रिकॉर्ड के दैनिक औसत मोडल भाव जोड़ती है।',
+        lineNote: 'हरी रेखा सत्यापित ऐतिहासिक मोडल भाव (₹/क्विंटल) जोड़ती है। संभावित सीमा (जब पर्याप्त डेटा हो) अलग से डैश्ड एम्बर रंग में दिखती है।',
         seasonalTitle: 'मासिक मौसमी पैटर्न (सत्यापित रिकॉर्ड)',
         seasonalNeedMore: 'कम से कम 2 महीनों के सत्यापित रिकॉर्ड होने पर मौसमी तुलना दिखती है।',
         tapHint: 'किसी तारीख का विवरण देखने के लिए चार्ट के बिंदु पर टैप या होवर करें।',
+        historicalSeriesLabel: 'ऐतिहासिक मोडल भाव',
+        projectedBandLabel: 'संकेतात्मक अनुमान सीमा',
       },
       legend: {
         verified: 'A. सत्यापित ऐतिहासिक मंडी रिकॉर्ड',
@@ -1221,20 +1294,25 @@ export const UI_STRINGS: Record<SupportedLanguage, UiStrings> = {
         subtitle:
           'केवल सत्यापित ऐतिहासिक रिकॉर्ड से पारदर्शी सांख्यिकीय गणना। यह भविष्य के पक्के भाव का वादा नहीं है।',
         historicalRange: 'ऐतिहासिक भाव सीमा (न्यूनतम–अधिकतम)',
-        estimatedRange: 'अनुमानित संकेतात्मक सीमा (IQR / ±0.5σ)',
+        estimatedRange: 'अनुमानित संकेतात्मक सीमा (IQR + रुझान)',
         recentMovement: 'हालिया भाव चाल',
         seasonalDemand: 'मौसमी मांग पैटर्न',
         opportunities: 'संभावित बाजार अवसर',
         factors: 'भाव को प्रभावित करने वाले कारक',
         confidence: 'डेटा विश्वसनीयता स्तर',
         methodology: 'गणना की विधि',
-        confidenceHigh: 'उच्च (60+ दर्ज तिथियां)',
-        confidenceModerate: 'मध्यम (15–59 दर्ज तिथियां)',
-        confidenceLow: 'कम (5–14 दर्ज तिथियां)',
-        confidenceUnavailable: 'उपलब्ध नहीं (<5 दर्ज तिथियां)',
-        insufficientTitle: 'संख्यात्मक दृष्टिकोण के लिए पर्याप्त ऐतिहासिक रिकॉर्ड उपलब्ध नहीं हैं',
+        forecastPeriodLabel: 'अनुमान अवधि',
+        dataCoverageLabel: 'ऐतिहासिक अवधि',
+        methodUsedLabel: 'प्रयुक्त विधि',
+        assumptionsLabel: 'मुख्य मान्यताएं',
+        marketRisksLabel: 'बाजार जोखिम',
+        confidenceHigh: 'उच्च (30+ अवधि / 6+ माह)',
+        confidenceModerate: 'मध्यम (12–29 अवधि)',
+        confidenceLow: 'कम (5–11 अवधि)',
+        confidenceUnavailable: 'उपलब्ध नहीं (<5 तिथियां)',
+        insufficientTitle: 'विश्वसनीय दृष्टिकोण के लिए अपर्याप्त डेटा।',
         insufficientBody:
-          'अंदाज़े से बचने के लिए संकेतात्मक सीमा निकालने हेतु कम से कम 5 सत्यापित तारीखों का डेटा आवश्यक है। अपर्याप्त डेटा पर FarmSetu कोई संख्यात्मक पूर्वानुमान नहीं दिखाता।',
+          'अंदाज़े से बचने के लिए संकेतात्मक सीमा निकालने हेतु कम से कम 5 अलग-अलग सत्यापित तारीखों का डेटा आवश्यक है। दैनिक सिंक स्वतः इतिहास संचित करता है।',
         notGuaranteedNote:
           'संकेतात्मक सीमाएं केवल ऐतिहासिक संदर्भ हैं—ये आज के पक्के मंडी भाव या सुनिश्चित मुनाफे की गारंटी नहीं हैं।',
       },
@@ -1720,16 +1798,29 @@ export const UI_STRINGS: Record<SupportedLanguage, UiStrings> = {
         'पिकांच्या ऐतिहासिक बाजारभावातील चढ-उतार, हंगामी कल आणि संकेतात्मक बाजार संधी समजून घ्या.',
       disclaimerTitle: 'महत्त्वाची बाजार सूचना',
       disclaimerText:
-        'फार्मसेतुवर दाखवलेले बाजारभाव आणि बाजार अंदाज हे उपलब्ध ऐतिहासिक माहिती व बाजारातील कलांवर आधारित संकेतात्मक अंदाज आहेत. ते थेट व्यवहाराचे भाव, हमी विक्री दर किंवा आर्थिक सल्ला नाहीत. प्रत्यक्ष बाजारभाव गुणवत्ता, मागणी, पुरवठा, ठिकाण, हंगाम आणि बाजार परिस्थितीनुसार बदलू शकतात. विक्रीचा निर्णय घेण्यापूर्वी शेतकऱ्यांनी स्थानिक बाजार समित्या व खरेदीदारांकडे भावाची स्वतंत्र पडताळणी करावी.',
+        'फार्मसेतूचे बाजार कल आणि अंदाज हे संकेतात्मक असून कृषी नियोजन व संशोधनासाठी आहेत. ऐतिहासिक आकडेवारी उपलब्ध बाजार नोंदींवर आधारित आहे. भविष्यातील भाव श्रेणी हे फक्त अंदाज असून ते हमी विक्री दर किंवा आर्थिक सल्ला नाहीत. गुणवत्ता, मागणी, पुरवठा, ठिकाण, हवामान आणि बाजार परिस्थितीनुसार प्रत्यक्ष दर बदलू शकतात. विक्रीचा निर्णय घेण्यापूर्वी शेतकऱ्यांनी स्वतंत्रपणे संधींची पडताळणी करावी.',
       refreshDataBtn: 'माहिती ताजी करा',
-      sourceStripTitle: 'डेटा स्रोताची माहिती',
+      sourceStripTitle: 'बाजार डेटा स्रोत आणि सिंक वेळा',
       sourceAutoSyncNote:
-        'पर्यायी स्वयंचलित AGMARKNET दैनंदिन सिंक सध्या या सर्व्हरशी जोडलेले नाही. अ‍ॅडमिनने अपलोड केलेल्या पडताळलेल्या ऐतिहासिक नोंदींवरून आलेख, तुलना आणि अंदाज काम करतात. आजच्या स्थानिक भावासाठी खालील अधिकृत पोर्टल पहा.',
+        'दैनंदिन सिंक अधिकृत AGMARKNET (data.gov.in संसाधन 9ef84268-d588-465a-a308-a864a43d0070) सार्वजनिक प्रवेश तसेच पर्यायी CEDA अशोका ऐतिहासिक नोंदी व अ‍ॅडमिन आयातीद्वारे चालतो. खोटे भाव दाखवले जात नाहीत.',
       sourceAutoSyncConnected:
-        'पर्यायी AGMARKNET फीड (data.gov.in) आणि पडताळलेल्या ऐतिहासिक नोंदी दोन्ही जोडल्या आहेत.',
-      sourceRecordsLabel: 'पडताळलेल्या नोंदी',
-      sourceLastUpdatedLabel: 'शेवटचे अद्यतन',
-      notUpdatedYet: 'अद्याप सिंक नाही',
+        'पूर्ण अधिकृत बाजार API सिंक आणि अ‍ॅडमिनने पडताळलेल्या ऐतिहासिक नोंदी दोन्ही जोडल्या आहेत.',
+      sourceRecordsLabel: 'दैनंदिन नोंदी',
+      sourceLastUpdatedLabel: 'शेवटचा सिंक',
+      notUpdatedYet: 'पहिला सिंक प्रलंबित',
+      tsLastSync: 'शेवटचा सिंक',
+      tsSourcePublished: 'स्रोत प्रकाशन',
+      tsLatestObservation: 'ताजी बाजार तारीख',
+      granularityDaily: 'दैनंदिन',
+      granularityMonthly: 'मासिक',
+      granularityAuto: 'ऑटो',
+      coverageLabel: 'डेटा कालावधी',
+      sourcesLabel: 'स्रोत',
+      sourceHealthTitle: 'जोडलेले बाजार डेटा स्रोत',
+      sourceModeFull: 'पूर्ण API प्रवेश',
+      sourceModeSample: 'सार्वजनिक नमुना प्रवेश (10 नोंदी/विनंती)',
+      sourceModeAuthRequired: 'API की आवश्यक (HTTP 401)',
+      sourceModeManual: 'मॅन्युअल पडताळलेली आयात',
       tabs: {
         trends: 'भाव कल',
         outlook: 'संकेतात्मक अंदाज',
@@ -1741,7 +1832,7 @@ export const UI_STRINGS: Record<SupportedLanguage, UiStrings> = {
         state: 'राज्य',
         district: 'जिल्हा',
         mandi: 'बाजार समिती',
-        searchPlaceholder: 'पीक शोधा (उदा. सोयाबीन, कापूस)...',
+        searchPlaceholder: 'पीक शोधा (उदा. कांदा, सोयाबीन, कापूस)...',
         rangeLabel: 'कालावधी',
         chartModeLine: 'रेषा आलेख',
         chartModeCandle: 'श्रेणी (OHLC)',
@@ -1752,20 +1843,28 @@ export const UI_STRINGS: Record<SupportedLanguage, UiStrings> = {
         minPrice: 'किमान भाव',
         maxPrice: 'कमाल भाव',
         movement: 'भावातील बदल',
+        momChange: 'मासिक बदल (MoM)',
+        yoyChange: 'वार्षिक बदल (YoY)',
         volatility: 'अस्थिरता',
         tradingDates: 'नोंद तारखा',
-        perQtl: '₹/क्विं',
+        perQtl: '₹/क्विंटल',
+        trendUpward: 'वाढता कल',
+        trendDownward: 'घटता कल',
+        trendSideways: 'स्थिर',
+        trendInsufficient: 'अपुरा डेटा',
       },
       chart: {
         title: 'ऐतिहासिक पीक भाव आलेख',
         noDataTitle: 'या निवडीसाठी पडताळलेल्या ऐतिहासिक नोंदी उपलब्ध नाहीत',
         noDataBody:
-          'FarmSetu कधीही काल्पनिक किंवा खोटे ऐतिहासिक भाव तयार करत नाही. अ‍ॅडमिनने पडताळलेल्या AGMARKNET/APMC नोंदी जोडल्यावर किंवा पर्यायी सरकारी API जोडल्यावर आलेख येथे दिसेल. तोपर्यंत तुलना कॅल्क्युलेटर आणि विक्री मार्गदर्शनाचा वापर करा.',
+          'FarmSetu कधीही काल्पनिक किंवा खोटे ऐतिहासिक भाव तयार करत नाही. दैनंदिन सिंकमधून माहिती जमा झाल्यावर किंवा अ‍ॅडमिनने पडताळलेल्या AGMARKNET/APMC नोंदी जोडल्यावर आलेख येथे दिसेल. तोपर्यंत तुलना कॅल्क्युलेटर आणि विक्री मार्गदर्शनाचा वापर करा.',
         candleNote: 'उभ्या पट्ट्या दिवसाचा पडताळलेला किमान–कमाल फरक आणि मोडल भाव दर्शवतात.',
-        lineNote: 'ही रेषा पडताळलेल्या ऐतिहासिक नोंदींमधील दैनिक सरासरी मोडल भाव जोडते.',
+        lineNote: 'हिरवी रेषा पडताळलेले ऐतिहासिक मोडल भाव (₹/क्विंटल) जोडते. अंदाजित श्रेणी (पुरेशा डेटावर) स्वतंत्र डॅश्ड पिवळ्या रंगात दिसते.',
         seasonalTitle: 'मासिक हंगामी कल (पडताळलेल्या नोंदी)',
         seasonalNeedMore: 'किमान २ महिन्यांच्या पडताळलेल्या नोंदी उपलब्ध झाल्यावर हंगामी तुलना दिसेल.',
         tapHint: 'तारखेचा तपशील पाहण्यासाठी आलेखावरील बिंदूवर टॅप किंवा होव्हर करा.',
+        historicalSeriesLabel: 'ऐतिहासिक मोडल भाव',
+        projectedBandLabel: 'संकेतात्मक अंदाज श्रेणी',
       },
       legend: {
         verified: 'A. पडताळलेल्या ऐतिहासिक बाजार नोंदी',
@@ -1777,20 +1876,25 @@ export const UI_STRINGS: Record<SupportedLanguage, UiStrings> = {
         subtitle:
           'केवळ पडताळलेल्या ऐतिहासिक नोंदींवरून पारदर्शक सांख्यिकीय गणना. हा भविष्यातील खात्रीशीर भाव नाही.',
         historicalRange: 'ऐतिहासिक भाव श्रेणी (किमान–कमाल)',
-        estimatedRange: 'अंदाजित संकेतात्मक श्रेणी (IQR / ±0.5σ)',
+        estimatedRange: 'अंदाजित संकेतात्मक श्रेणी (IQR + कल)',
         recentMovement: 'अलीकडील भाव हालचाल',
         seasonalDemand: 'हंगामी मागणीचा कल',
         opportunities: 'संभाव्य बाजार संधी',
         factors: 'भावावर परिणाम करणारे घटक',
         confidence: 'डेटा विश्वासार्हता पातळी',
         methodology: 'गणना पद्धत',
-        confidenceHigh: 'उच्च (६०+ नोंद तारखा)',
-        confidenceModerate: 'मध्यम (१५–५९ नोंद तारखा)',
-        confidenceLow: 'कमी (५–१४ नोंद तारखा)',
-        confidenceUnavailable: 'उपलब्ध नाही (<५ नोंद तारखा)',
-        insufficientTitle: 'संख्यात्मक अंदाजासाठी पुरेशा ऐतिहासिक नोंदी उपलब्ध नाहीत',
+        forecastPeriodLabel: 'अंदाज कालावधी',
+        dataCoverageLabel: 'ऐतिहासिक कालावधी',
+        methodUsedLabel: 'वापरलेली पद्धत',
+        assumptionsLabel: 'मुख्य गृहीतके',
+        marketRisksLabel: 'बाजार जोखीम',
+        confidenceHigh: 'उच्च (३०+ कालावधी / ६+ महिने)',
+        confidenceModerate: 'मध्यम (१२–२९ कालावधी)',
+        confidenceLow: 'कमी (५–११ कालावधी)',
+        confidenceUnavailable: 'उपलब्ध नाही (<५ तारखा)',
+        insufficientTitle: 'विश्वासार्ह अंदाजासाठी अपुरा डेटा आहे.',
         insufficientBody:
-          'अंदाज लावणे टाळण्यासाठी संकेतात्मक श्रेणी काढायला किमान ५ पडताळलेल्या तारखांची माहिती आवश्यक आहे. अपुऱ्या माहितीवर FarmSetu संख्यात्मक भविष्यवाणी दाखवत नाही.',
+          'अंदाज लावणे टाळण्यासाठी संकेतात्मक श्रेणी काढायला किमान ५ वेगवेगळ्या पडताळलेल्या तारखांची माहिती आवश्यक आहे. दैनंदिन सिंक आपोआप इतिहास साठवतो.',
         notGuaranteedNote:
           'संकेतात्मक श्रेणी फक्त ऐतिहासिक संदर्भासाठी आहेत—ते आजचे खात्रीशीर बाजारभाव किंवा नफ्याची हमी नाहीत.',
       },

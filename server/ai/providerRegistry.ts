@@ -124,11 +124,20 @@ export function getRegisteredProviders(): AIProviderInfo[] {
     {
       id: 'agmarknet-data-gov',
       name: 'AGMARKNET Mandi Prices (data.gov.in)',
-      role: 'Official Indian wholesale mandi min/max/modal prices & historical trends',
-      status: isDataGovConfigured() ? 'connected' : 'not_configured',
+      role: 'Official Indian wholesale mandi min/max/modal prices (resource 9ef84268-d588-465a-a308-a864a43d0070)',
+      status: 'connected',
       details: isDataGovConfigured()
-        ? 'DATA_GOV_IN_API_KEY configured; scheduled background sync active.'
-        : 'DATA_GOV_IN_API_KEY not set on server. Live mandi prices honestly marked unavailable until configured.',
+        ? 'DATA_GOV_IN_API_KEY configured; full daily non-destructive sync active.'
+        : 'Active via official data.gov.in public sample access (10 rows/page). Set DATA_GOV_IN_API_KEY for full 500-row pages.',
+    },
+    {
+      id: 'ceda-ashoka-agri-market',
+      name: 'CEDA Agri-Market API (Ashoka University)',
+      role: 'Optional multi-year historical mandi prices & arrival quantities',
+      status: process.env.CEDA_API_KEY && !process.env.CEDA_API_KEY.startsWith('MY_') ? 'connected' : 'not_configured',
+      details: process.env.CEDA_API_KEY && !process.env.CEDA_API_KEY.startsWith('MY_')
+        ? 'CEDA_API_KEY configured; daily historical & arrival volume sync enabled.'
+        : 'Optional free email-OTP API key required (verified HTTP 401 without Bearer token). Set CEDA_API_KEY in Secrets to enable.',
     },
     {
       id: 'plantvillage-vision-onnx',

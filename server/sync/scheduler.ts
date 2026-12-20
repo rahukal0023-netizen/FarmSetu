@@ -2,7 +2,8 @@ import { fetchDistrictWeather, getWeatherSyncTelemetry } from '../services/weath
 import {
   getMarketSyncLogs,
   getMarketSyncStatus,
-  syncAgmarknetMarketPrices,
+  syncAllMarketSources,
+  triggerInitialStoreHydration,
 } from '../services/marketSyncService.ts';
 
 export interface AppErrorLogEntry {
@@ -51,7 +52,7 @@ let weatherTimer: NodeJS.Timeout | null = null;
 let marketTimer: NodeJS.Timeout | null = null;
 
 const WEATHER_INTERVAL_MS = 30 * 60 * 1000; // Every 30 minutes
-const MARKET_INTERVAL_MS = 60 * 60 * 1000; // Every 60 minutes
+const MARKET_INTERVAL_MS = 24 * 60 * 60 * 1000; // Daily non-destructive historical update
 
 export async function runWeatherWarmup(force = false) {
   if (schedulerRunning) return;
@@ -68,12 +69,17 @@ export async function runWeatherWarmup(force = false) {
   }
 }
 
-export async function runMarketSyncCycle() {
+export async function runMarketSyncCycle(options?: { adminIdToken?: string; state?: string }) {
   try {
-    const res = await syncAgmarknetMarketPrices({ limit: 250 });
+    const res = await syncAllMarketSources({
+      state: options?.state || 'Maharashtra',
+      adminIdToken: options?.adminIdToken,
+    });
     lastSchedulerRunAt = new Date().toISOString();
-    if (res.status === 'failed') {
-      recordAppError('market_sync', res.message);
+    for (const sourceResult of res.results) {
+      if (sourceResult.status === 'failed') {
+        recordAppError(`market_sync:${sourceResult.sourceId}`, sourceResult.message);
+      }
     }
     return res;
   } catch (err) {
@@ -89,9 +95,15 @@ export function startBackgroundSyncScheduler() {
 
   // Non-blocking initial warmup after server binds
   setTimeout(() => {
+    triggerInitialStoreHydration();
     runWeatherWarmup(false).catch(() => undefined);
-    runMarketSyncCycle().catch(() => undefined);
-  }, 4000);
+    const status = getMarketSyncStatus();
+    const lastSuccessMs = status.lastSuccessAt ? new Date(status.lastSuccessAt).getTime() : 0;
+    const isStale = !lastSuccessMs || Date.now() - lastSuccessMs > 18 * 60 * 60 * 1000;
+    if (status.dailyCount === 0 || isStale) {
+      runMarketSyncCycle().catch(() => undefined);
+    }
+  }, 3000);
 
   weatherTimer = setInterval(() => {
     runWeatherWarmup(true).catch(() => undefined);
