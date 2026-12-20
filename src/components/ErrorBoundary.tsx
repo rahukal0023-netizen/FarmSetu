@@ -1,5 +1,6 @@
-import React, { Component, type ErrorInfo, type ReactNode } from 'react';
+import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { getUiStrings, readStoredLanguage } from '../i18n';
 
 interface Props {
   children: ReactNode;
@@ -19,7 +20,7 @@ export class ErrorBoundary extends Component<Props, State> {
   static getDerivedStateFromError(error: Error): State {
     return {
       hasError: true,
-      errorMessage: error.message || 'An unexpected error occurred.',
+      errorMessage: error.message || '',
     };
   }
 
@@ -33,11 +34,12 @@ export class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (this.state.hasError) {
-      let friendly = this.state.errorMessage;
+      const s = getUiStrings(readStoredLanguage());
+      let friendly = this.state.errorMessage || s.errors.analysisFailed;
       try {
         const parsed = JSON.parse(this.state.errorMessage) as { error?: string; operationType?: string };
         if (parsed?.error) {
-          friendly = `Database permission or connection issue (${parsed.operationType || 'operation'}): ${parsed.error}`;
+          friendly = `${s.errors.dbIssuePrefix} (${parsed.operationType || 'operation'}): ${parsed.error}`;
         }
       } catch {
         // Keep raw message
@@ -48,16 +50,16 @@ export class ErrorBoundary extends Component<Props, State> {
           <div className="max-w-lg w-full bg-white border border-stone-200 rounded-2xl p-6 space-y-4">
             <div className="flex items-center gap-3 text-amber-800">
               <AlertTriangle className="w-5 h-5 shrink-0" />
-              <h2 className="text-lg font-semibold">Something interrupted this view</h2>
+              <h2 className="text-lg font-semibold">{s.common.errorTitle}</h2>
             </div>
             <p className="text-sm text-stone-600 leading-relaxed break-words">{friendly}</p>
             <button
               type="button"
               onClick={this.handleReset}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#166534] text-white text-sm font-medium hover:bg-[#14532D] transition-colors"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#166534] text-white text-sm font-medium hover:bg-[#14532D] transition-colors cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
-              Try Again
+              {s.common.errorRetryBtn}
             </button>
           </div>
         </div>

@@ -276,6 +276,46 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "BuyerProfile": {
+      "title": "BuyerProfile",
+      "description": "Administrator-verified agricultural buyer or official trade directory entry.",
+      "type": "object",
+      "properties": {
+        "buyerId": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "companyName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "buyerType": { "type": "string", "enum": ["Processor", "Food Manufacturer", "Exporter", "Wholesaler", "Bulk Buyer", "FPO Federation"] },
+        "state": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "cropsBought": { "type": "array", "items": { "type": "string" } },
+        "procurementRequirements": { "type": "string", "minLength": 5, "maxLength": 600 },
+        "officialWebsite": { "type": "string", "maxLength": 300 },
+        "enquiryContact": { "type": "string", "maxLength": 200 },
+        "verificationStatus": { "type": "string", "enum": ["verified", "pending_review", "official_directory"] },
+        "lastVerifiedDate": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["buyerId", "companyName", "buyerType", "state", "district", "cropsBought", "procurementRequirements", "verificationStatus", "lastVerifiedDate", "createdAt", "updatedAt"]
+    },
+    "MarketPrice": {
+      "title": "MarketPrice",
+      "description": "Official validated mandi price snapshot from AGMARKNET (data.gov.in).",
+      "type": "object",
+      "properties": {
+        "commodity": { "type": "string" },
+        "state": { "type": "string" },
+        "district": { "type": "string" },
+        "mandi": { "type": "string" },
+        "minPriceInr": { "type": "number" },
+        "maxPriceInr": { "type": "number" },
+        "modalPriceInr": { "type": "number" },
+        "unit": { "type": "string" },
+        "arrivalDate": { "type": "string" },
+        "source": { "type": "string" },
+        "dataStatus": { "type": "string", "enum": ["live", "cached", "historical"] }
+      },
+      "required": ["commodity", "state", "district", "mandi", "modalPriceInr", "arrivalDate", "source", "dataStatus"]
     }
   },
   "firestore": {
@@ -310,7 +350,32 @@
     "/audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Immutable governance and data-access audit log."
+    },
+    "/buyers/{buyerId}": {
+      "schema": { "$ref": "#/entities/BuyerProfile" },
+      "description": "Verified agricultural buyers and official public trade directory profiles."
+    },
+    "/market_prices/{priceId}": {
+      "schema": { "$ref": "#/entities/MarketPrice" },
+      "description": "Synced official AGMARKNET mandi price snapshots."
+    },
+    "/market_sync_logs/{logId}": {
+      "description": "Super Admin log of market synchronization runs."
+    },
+    "/research_requests/{requestId}": {
+      "description": "Deep Research Request submissions (Super Admin oversight only)."
+    },
+    "/knowledge_articles/{articleId}": {
+      "description": "17-category practical agricultural knowledge hub articles."
+    },
+    "/knowledge_sources/{sourceId}": {
+      "description": "Reputable attributed agricultural source registry."
+    },
+    "/agricultural_alerts/{alertId}": {
+      "description": "District-level weather & agricultural advisory alerts."
+    },
+    "/user_preferences/{prefId}": {
+      "description": "Per-user persisted language/district preferences (strictly locked to auth owner)."
     }
   }
 }
-

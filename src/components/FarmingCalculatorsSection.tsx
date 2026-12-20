@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
-import { Calculator, Droplets, Layers, Ruler, Sprout } from 'lucide-react';
+import { Calculator, Droplets, IndianRupee, Layers, Ruler, Sprout } from 'lucide-react';
 import { TRANSLATIONS } from '../i18n/translations';
 import type { SupportedLanguage } from '../types/farmsetu';
+import { FarmProfitCalculator } from './FarmProfitCalculator';
 
 interface FarmingCalculatorsSectionProps {
   language: SupportedLanguage;
 }
 
-type CalcTab = 'population' | 'area' | 'irrigation' | 'compost';
+type CalcTab = 'profit' | 'population' | 'area' | 'irrigation' | 'compost';
 
 const CALC_TEXT: Record<
   SupportedLanguage,
@@ -35,6 +36,7 @@ const CALC_TEXT: Record<
 > = {
   en: {
     tabs: {
+      profit: 'Profit & Break-Even',
       population: 'Plant Population & Seed',
       area: 'Indian Land Converter',
       irrigation: 'Irrigation Runtime',
@@ -63,6 +65,7 @@ const CALC_TEXT: Record<
   },
   hi: {
     tabs: {
+      profit: 'लाभ व लागत गणना',
       population: 'पौध संख्या व बीज दर',
       area: 'भारतीय भूमि इकाई',
       irrigation: 'सिंचाई समय गणना',
@@ -91,6 +94,7 @@ const CALC_TEXT: Record<
   },
   mr: {
     tabs: {
+      profit: 'नफा व खर्च गणित',
       population: 'झाडांची संख्या व बियाणे',
       area: 'जमीन मोजमाप रूपांतरण',
       irrigation: 'सिंचन वेळ गणित',
@@ -122,7 +126,7 @@ const CALC_TEXT: Record<
 export const FarmingCalculatorsSection: React.FC<FarmingCalculatorsSectionProps> = ({ language }) => {
   const t = TRANSLATIONS[language];
   const c = CALC_TEXT[language];
-  const [activeTab, setActiveTab] = useState<CalcTab>('population');
+  const [activeTab, setActiveTab] = useState<CalcTab>('profit');
 
   // 1. Population
   const [rowCm, setRowCm] = useState(90);
@@ -168,18 +172,19 @@ export const FarmingCalculatorsSection: React.FC<FarmingCalculatorsSectionProps>
     <section id="calculators" className="py-12 sm:py-16 border-t border-[#E3E6DE] bg-[#F4F6F1]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
         <div className="max-w-3xl space-y-2">
-          <p className="text-xs font-semibold text-[#166534]">07. Practical Farming Calculators</p>
+          <p className="text-xs font-semibold text-[#166534]">{t.calculatorsTitle}</p>
           <h2 className="text-2xl sm:text-3xl font-bold text-[#18291E] text-balance">
             {t.calculatorsTitle}
           </h2>
           <p className="text-base text-[#4E5D52] leading-relaxed">{t.calculatorsSub}</p>
         </div>
 
-        <div className="bg-white border border-[#DCE2D7] rounded-2xl p-5 sm:p-8 space-y-6">
+        <div className="bg-white border border-[#DCE2D7] rounded-2xl p-4 sm:p-8 space-y-6">
           {/* Tabs */}
           <div className="flex items-center gap-2 overflow-x-auto pb-1">
             {(
               [
+                { id: 'profit', icon: IndianRupee },
                 { id: 'population', icon: Sprout },
                 { id: 'area', icon: Ruler },
                 { id: 'irrigation', icon: Droplets },
@@ -201,6 +206,8 @@ export const FarmingCalculatorsSection: React.FC<FarmingCalculatorsSectionProps>
               </button>
             ))}
           </div>
+
+          {activeTab === 'profit' && <FarmProfitCalculator language={language} />}
 
           {activeTab === 'population' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

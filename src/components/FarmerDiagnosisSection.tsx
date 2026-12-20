@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import cropSampleImg from '../assets/images/crop_diagnosis_sample_1797398212167.jpg';
 import { INDIA_STATES_AND_UTS } from '../data/indiaLocations';
-import { TRANSLATIONS } from '../i18n/translations';
+import { getUiStrings, TRANSLATIONS } from '../i18n';
 import { saveConsultationDualLayer, submitFarmerFeedback } from '../lib/firebase';
 import {
   MAX_CROP_IMAGES,
@@ -163,7 +163,7 @@ export const FarmerDiagnosisSection: React.FC<FarmerDiagnosisSectionProps> = ({
       if (kind === 'soil') setSoilReport(loaded);
       else setWaterReport(loaded);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to read report file.');
+      setErrorMsg(err instanceof Error ? err.message : getUiStrings(language).errors.readReportFailed);
     } finally {
       setPreparingPhotos(false);
     }
@@ -190,7 +190,7 @@ export const FarmerDiagnosisSection: React.FC<FarmerDiagnosisSectionProps> = ({
         );
       }
     } catch {
-      setErrorMsg('Sample photo could not be loaded. Please upload a photo from your device.');
+      setErrorMsg(getUiStrings(language).errors.samplePhotoFailed);
     } finally {
       setPreparingPhotos(false);
     }
@@ -203,7 +203,7 @@ export const FarmerDiagnosisSection: React.FC<FarmerDiagnosisSectionProps> = ({
     }
     setLoading(false);
     setProgressStage('idle');
-    setErrorMsg('Analysis cancelled. Your uploaded photographs are preserved.');
+    setErrorMsg(getUiStrings(language).errors.analysisCancelled);
     setCanRetry(true);
   };
 
@@ -243,7 +243,7 @@ export const FarmerDiagnosisSection: React.FC<FarmerDiagnosisSectionProps> = ({
     // Parse SSE stream progressively
     const reader = resp.body?.getReader();
     if (!reader) {
-      throw new Error('Browser streaming reader unavailable.');
+      throw new Error(getUiStrings(language).errors.streamUnavailable);
     }
 
     const decoder = new TextDecoder();
@@ -410,7 +410,7 @@ export const FarmerDiagnosisSection: React.FC<FarmerDiagnosisSectionProps> = ({
       }
 
       if (!diag || !diag.identifiedCrop || !diag.solutionA?.title || !diag.solutionB?.title) {
-        throw new Error('Incomplete diagnosis received. Please click Retry Analysis.');
+        throw new Error(getUiStrings(language).errors.incompleteDiagnosis);
       }
 
       setProgressStage('completed');
@@ -473,7 +473,7 @@ export const FarmerDiagnosisSection: React.FC<FarmerDiagnosisSectionProps> = ({
         setErrorMsg(t.errNetworkFailure);
         setCanRetry(true);
       } else {
-        setErrorMsg(err instanceof Error ? err.message : 'Unable to complete analysis.');
+        setErrorMsg(err instanceof Error ? err.message : getUiStrings(language).errors.analysisFailed);
         setCanRetry(typed.code !== 'API_NOT_CONFIGURED' && typed.code !== 'INVALID_API_KEY');
       }
       setProgressStage('idle');
@@ -498,7 +498,7 @@ export const FarmerDiagnosisSection: React.FC<FarmerDiagnosisSectionProps> = ({
       setFeedbackSaved(true);
       onInsightsUpdated();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to save feedback.');
+      setErrorMsg(err instanceof Error ? err.message : getUiStrings(language).errors.feedbackSaveFailed);
     } finally {
       setFeedbackSubmitting(false);
     }
@@ -517,7 +517,7 @@ export const FarmerDiagnosisSection: React.FC<FarmerDiagnosisSectionProps> = ({
     <section id="diagnose" className="py-12 sm:py-16 border-t border-[#E3E6DE]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
         <div className="max-w-3xl space-y-2">
-          <p className="text-xs font-semibold text-[#166534]">01. All-India Farmer Diagnostic Workspace</p>
+          <p className="text-xs font-semibold text-[#166534]">{getUiStrings(language).nav.tools.diagnose.label}</p>
           <h2 className="text-2xl sm:text-3xl font-bold text-[#18291E] text-balance">
             {t.diagnoseSectionTitle}
           </h2>

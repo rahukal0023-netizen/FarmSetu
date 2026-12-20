@@ -30,7 +30,6 @@ import {
   ICAR_SOIL_STANDARDS,
   ICAR_WATER_STANDARDS,
   INDIAN_DISTRICT_COORDS,
-  resolveDistrictCoords,
 } from './server/knowledge/agriculturalStandards.ts';
 import {
   type AdminRequest,
@@ -39,6 +38,31 @@ import {
   requireAdminRole,
   writeServerAuditLog,
 } from './server/middleware/adminAuth.ts';
+import {
+  compareMarketOptions,
+  computeMarketHistory,
+  getMarketSyncStatus,
+  getSellingIntelligenceProfiles,
+  importVerifiedMarketRecords,
+  queryMarketPrices,
+  syncAgmarknetMarketPrices,
+} from './server/services/marketSyncService.ts';
+import {
+  createResearchRequestRecord,
+  getResearchRequestByRef,
+  getResearchRequestStats,
+  listResearchRequests,
+  updateResearchRequestStatus,
+} from './server/services/researchRequestService.ts';
+import { fetchDistrictWeather } from './server/services/weatherService.ts';
+import {
+  getFullSyncDashboardStatus,
+  getRecentAppErrors,
+  recordAppError,
+  runMarketSyncCycle,
+  runWeatherWarmup,
+  startBackgroundSyncScheduler,
+} from './server/sync/scheduler.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -163,50 +187,6 @@ function normalizeLanguage(lang: unknown): SupportedLanguage {
   return lang === 'hi' || lang === 'mr' ? lang : 'en';
 }
 
-async function fetchDistrictWeather(district: string, state: string) {
-  const geo = resolveDistrictCoords(district, state);
-  runtimeUsageMetrics.weatherLookups += 1;
-  try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${geo.lat}&longitude=${geo.lon}&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m&daily=precipitation_sum,temperature_2m_max,temperature_2m_min&timezone=Asia%2FKolkata&forecast_days=3`;
-    const resp = await fetch(url, { signal: AbortSignal.timeout(2200) });
-    if (!resp.ok) throw new Error(`Weather API status ${resp.status}`);
-    const data = (await resp.json()) as {
-      current?: { temperature_2m?: number; relative_humidity_2m?: number; wind_speed_10m?: number };
-      daily?: { precipitation_sum?: number[] };
-    };
-    const temp = data.current?.temperature_2m;
-    const humidity = data.current?.relative_humidity_2m;
-    const rainNext3d = (data.daily?.precipitation_sum || []).reduce((sum, v) => sum + (v || 0), 0);
-    return {
-      district: geo.district,
-      state: geo.state,
-      lat: geo.lat,
-      lon: geo.lon,
-      agroZone: geo.agroZone,
-      live: true,
-      currentTempC: temp ?? null,
-      humidityPct: humidity ?? null,
-      windKmh: data.current?.wind_speed_10m ?? null,
-      rainNext3DaysMm: Number(rainNext3d.toFixed(1)),
-      summary: `Temp ${temp ?? '--'}°C, Humidity ${humidity ?? '--'}%, 3-day forecast rain ${rainNext3d.toFixed(1)} mm (${geo.agroZone})`,
-    };
-  } catch {
-    return {
-      district: geo.district,
-      state: geo.state,
-      lat: geo.lat,
-      lon: geo.lon,
-      agroZone: geo.agroZone,
-      live: false,
-      currentTempC: null,
-      humidityPct: null,
-      windKmh: null,
-      rainNext3DaysMm: null,
-      summary: `Live weather temporarily unreachable for ${geo.district}, ${geo.state} (${geo.agroZone}).`,
-    };
-  }
-}
-
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
@@ -217,6 +197,7 @@ async function startServer() {
     res.json({
       status: 'ok',
       geminiConfigured: geminiProvider.isConfigured(),
+      marketConfigured: getMarketSyncStatus().configured,
       providers: getRegisteredProviders(),
     });
   });
@@ -232,8 +213,191 @@ async function startServer() {
   app.get('/api/weather', rateLimitMiddleware, async (req, res) => {
     const district = typeof req.query.district === 'string' ? req.query.district.slice(0, 100) : 'Nagpur';
     const state = typeof req.query.state === 'string' ? req.query.state.slice(0, 100) : 'Maharashtra';
+    runtimeUsageMetrics.weatherLookups += 1;
     const weather = await fetchDistrictWeather(district, state);
     res.json(weather);
+  });
+
+  // --- Crop Price Trends & Market Outlook Endpoints (Verified / Historical — zero fabricated prices) ---
+  app.get('/api/market/status', (_req, res) => {
+    res.json(getMarketSyncStatus());
+  });
+
+  app.get('/api/market/prices', rateLimitMiddleware, (req, res) => {
+    const commodity = typeof req.query.commodity === 'string' ? req.query.commodity.slice(0, 80) : undefined;
+    const state = typeof req.query.state === 'string' ? req.query.state.slice(0, 80) : undefined;
+    const district = typeof req.query.district === 'string' ? req.query.district.slice(0, 80) : undefined;
+    const mandi = typeof req.query.mandi === 'string' ? req.query.mandi.slice(0, 100) : undefined;
+    const limit = Number(req.query.limit) || 60;
+    res.json({
+      status: getMarketSyncStatus(),
+      ...queryMarketPrices({ commodity, state, district, mandi, limit }),
+    });
+  });
+
+  app.get('/api/market/history', rateLimitMiddleware, (req, res) => {
+    const commodity = typeof req.query.commodity === 'string' ? req.query.commodity.slice(0, 80) : '';
+    const state = typeof req.query.state === 'string' ? req.query.state.slice(0, 80) : undefined;
+    const district = typeof req.query.district === 'string' ? req.query.district.slice(0, 80) : undefined;
+    const mandi = typeof req.query.mandi === 'string' ? req.query.mandi.slice(0, 100) : undefined;
+    const range = typeof req.query.range === 'string' ? req.query.range.slice(0, 4) : undefined;
+    const daysRaw = Number(req.query.days);
+    const days: 7 | 30 | 90 = daysRaw === 7 ? 7 : daysRaw === 90 ? 90 : 30;
+    res.json({
+      status: getMarketSyncStatus(),
+      commodity,
+      ...computeMarketHistory({ commodity, state, district, mandi, range, days }),
+    });
+  });
+
+  app.get('/api/market/compare', rateLimitMiddleware, (req, res) => {
+    const commodity = typeof req.query.commodity === 'string' ? req.query.commodity.slice(0, 80) : undefined;
+    const state = typeof req.query.state === 'string' ? req.query.state.slice(0, 80) : undefined;
+    const limit = Number(req.query.limit) || 20;
+    res.json({
+      status: getMarketSyncStatus(),
+      rows: compareMarketOptions({ commodity, state, limit }),
+    });
+  });
+
+  app.get('/api/market/selling-intelligence', rateLimitMiddleware, (req, res) => {
+    const commodity = typeof req.query.commodity === 'string' ? req.query.commodity.slice(0, 80) : undefined;
+    const state = typeof req.query.state === 'string' ? req.query.state.slice(0, 80) : undefined;
+    res.json({
+      status: getMarketSyncStatus(),
+      profiles: getSellingIntelligenceProfiles({ commodity, state }),
+    });
+  });
+
+  // --- Deep Research Request System ("Explore in Detail") ---
+  app.post('/api/research-requests', rateLimitMiddleware, async (req, res) => {
+    try {
+      const body = req.body as Record<string, unknown>;
+      const topic = typeof body.topic === 'string' ? body.topic.trim().slice(0, 120) : 'General Agriculture';
+      const subject = typeof body.subject === 'string' ? body.subject.trim().slice(0, 140) : '';
+      const question = typeof body.question === 'string' ? body.question.trim().slice(0, 2500) : '';
+      const state = typeof body.state === 'string' ? body.state.trim().slice(0, 100) : 'Maharashtra';
+      const district = typeof body.district === 'string' ? body.district.trim().slice(0, 100) : 'Nagpur';
+      const farmerName = typeof body.farmerName === 'string' ? body.farmerName.trim().slice(0, 120) : undefined;
+      const contactInfo = typeof body.contactInfo === 'string' ? body.contactInfo.trim().slice(0, 120) : undefined;
+      const language = normalizeLanguage(body.language);
+      const consentGiven = body.consentGiven === true;
+
+      if (!subject || question.length < 15) {
+        res.status(400).json({
+          error: 'Please provide a crop/subject and a clear research question (at least 15 characters).',
+        });
+        return;
+      }
+      if (!consentGiven) {
+        res.status(400).json({
+          error: 'Explicit consent is required to process your research request.',
+        });
+        return;
+      }
+
+      const attachment = validateUploadedFile(body.attachment, ALLOWED_REPORT_MIMES, 'research attachment');
+      const record = createResearchRequestRecord({
+        farmerName,
+        contactInfo,
+        topic,
+        subject,
+        state,
+        district,
+        question,
+        language,
+        consentGiven,
+        hasAttachment: Boolean(attachment),
+      });
+
+      if (!geminiProvider.isConfigured()) {
+        const failed = updateResearchRequestStatus(record.referenceCode, {
+          status: 'failed',
+          errorMessage: 'GEMINI_API_KEY is not configured on the server; automated research synthesis could not run.',
+        });
+        res.status(503).json({
+          code: 'API_NOT_CONFIGURED',
+          referenceCode: record.referenceCode,
+          status: failed?.status || 'failed',
+          error: 'GEMINI_API_KEY is not configured on the server. Request ID saved for reference.',
+        });
+        return;
+      }
+
+      updateResearchRequestStatus(record.referenceCode, { status: 'processing' });
+      runtimeUsageMetrics.totalAiRequests += 1;
+      recordEstimatedAiCost(2400);
+
+      // Run research synchronously so caller receives final structured report or clear status
+      try {
+        const verifiedKnowledge = await Promise.race([
+          fetchVerifiedKnowledgeEntries(`${subject} ${question}`),
+          new Promise<never[]>((resolve) => setTimeout(() => resolve([]), 1600)),
+        ]);
+
+        const researchResult = await geminiProvider.conductDeepResearch({
+          topic,
+          subject,
+          question,
+          state,
+          district,
+          language,
+          attachment,
+          verifiedKnowledge,
+        });
+
+        const completed = updateResearchRequestStatus(record.referenceCode, {
+          status: 'completed',
+          result: researchResult,
+        });
+        res.status(201).json(completed);
+      } catch (aiErr) {
+        const classified = classifyGeminiError(aiErr, language);
+        recordAppError('deep_research', classified.message);
+        const failed = updateResearchRequestStatus(record.referenceCode, {
+          status: 'failed',
+          errorMessage: classified.message,
+        });
+        res.status(classified.statusCode).json({
+          ...failed,
+          error: classified.message,
+        });
+      }
+    } catch (err) {
+      const lang = normalizeLanguage((req.body as Record<string, unknown>)?.language);
+      const classified = classifyGeminiError(err, lang);
+      recordAppError('deep_research', classified.message);
+      res.status(classified.statusCode).json({ error: classified.message });
+    }
+  });
+
+  app.get('/api/research-requests/:refCode', rateLimitMiddleware, (req, res) => {
+    const refCode = String(req.params.refCode || '').trim();
+    if (!refCode || refCode.length < 6 || refCode.length > 32) {
+      res.status(400).json({ error: 'Invalid reference code format.' });
+      return;
+    }
+    const found = getResearchRequestByRef(refCode);
+    if (!found) {
+      res.status(404).json({ error: `No research request found with reference ID "${refCode.toUpperCase()}".` });
+      return;
+    }
+    // Strip optional personal contactInfo on public lookup
+    res.json({
+      requestId: found.requestId,
+      referenceCode: found.referenceCode,
+      topic: found.topic,
+      subject: found.subject,
+      state: found.state,
+      district: found.district,
+      question: found.question,
+      language: found.language,
+      status: found.status,
+      result: found.result,
+      errorMessage: found.errorMessage,
+      createdAt: found.createdAt,
+      updatedAt: found.updatedAt,
+    });
   });
 
   // --- Farmer Public AI Endpoints (No registration required) ---
@@ -374,7 +538,10 @@ async function startServer() {
           break;
         } catch (err) {
           lastErr = err;
-          const classified = classifyGeminiError(err);
+          const classified = classifyGeminiError(
+            err,
+            normalizeLanguage((req.body as Record<string, unknown>)?.language)
+          );
           if (!classified.transient || attempt >= maxAttempts || abortController.signal.aborted) {
             throw classified;
           }
@@ -382,7 +549,12 @@ async function startServer() {
         }
       }
 
-      if (!result) throw classifyGeminiError(lastErr);
+      if (!result) {
+        throw classifyGeminiError(
+          lastErr,
+          normalizeLanguage((req.body as Record<string, unknown>)?.language)
+        );
+      }
 
       const finalPayload = { ...result, weather };
       if (wantsStream) {
@@ -393,7 +565,10 @@ async function startServer() {
         res.json(finalPayload);
       }
     } catch (err) {
-      const classified = classifyGeminiError(err);
+      const classified = classifyGeminiError(
+        err,
+        normalizeLanguage((req.body as Record<string, unknown>)?.language)
+      );
       runtimeUsageMetrics.lastError = classified.message;
       if (wantsStream && res.headersSent) {
         sendSseEvent('error', {
@@ -467,7 +642,7 @@ async function startServer() {
       const result = await geminiProvider.analyzeReport(reportReq);
       res.json(result);
     } catch (err) {
-      const classified = classifyGeminiError(err);
+      const classified = classifyGeminiError(err, normalizeLanguage((req.body as Record<string, unknown>)?.language));
       runtimeUsageMetrics.lastError = classified.message;
       const status =
         classified.message.includes('exceeds') ||
@@ -534,7 +709,7 @@ async function startServer() {
       const result = await geminiProvider.discoverCrops(discoveryReq);
       res.json(result);
     } catch (err) {
-      const classified = classifyGeminiError(err);
+      const classified = classifyGeminiError(err, normalizeLanguage((req.body as Record<string, unknown>)?.language));
       runtimeUsageMetrics.lastError = classified.message;
       res.status(classified.statusCode).json({
         code: classified.code,
@@ -604,7 +779,7 @@ async function startServer() {
 
       res.json({ ...result, weather });
     } catch (err) {
-      const classified = classifyGeminiError(err);
+      const classified = classifyGeminiError(err, normalizeLanguage((req.body as Record<string, unknown>)?.language));
       runtimeUsageMetrics.lastError = classified.message;
       res.status(classified.statusCode).json({
         code: classified.code,
@@ -862,6 +1037,103 @@ async function startServer() {
     }
   );
 
+  app.get(
+    '/api/admin/sync-status',
+    rateLimitMiddleware,
+    requireAdminRole(['super_admin']),
+    async (_req: AdminRequest, res: Response) => {
+      res.json({
+        ...getFullSyncDashboardStatus(),
+        researchStats: getResearchRequestStats(),
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/sync-now',
+    rateLimitMiddleware,
+    requireAdminRole(['super_admin']),
+    async (req: AdminRequest, res: Response) => {
+      try {
+        const target = String((req.body as Record<string, unknown>)?.target || 'all');
+        const result: Record<string, unknown> = {};
+        if (target === 'weather' || target === 'all') {
+          await runWeatherWarmup(true);
+          result.weather = 'completed';
+        }
+        if (target === 'market' || target === 'all') {
+          result.market = await runMarketSyncCycle();
+        }
+        res.json({
+          ok: true,
+          target,
+          result,
+          dashboard: getFullSyncDashboardStatus(),
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Manual sync failed.';
+        recordAppError('admin_sync', msg);
+        res.status(500).json({ error: msg });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/market-records',
+    rateLimitMiddleware,
+    requireAdminRole(['super_admin']),
+    async (req: AdminRequest, res: Response) => {
+      try {
+        const body = req.body as Record<string, unknown>;
+        if (!Array.isArray(body.records) || body.records.length === 0) {
+          res.status(400).json({ error: 'Provide a non-empty records array.' });
+          return;
+        }
+        if (body.records.length > 2000) {
+          res.status(400).json({ error: 'Maximum 2000 records per import batch.' });
+          return;
+        }
+        const source =
+          typeof body.source === 'string' && body.source.trim()
+            ? body.source.trim().slice(0, 80)
+            : 'Admin Verified Entry';
+        const outcome = importVerifiedMarketRecords(body.records, source);
+        res.json({
+          ok: true,
+          ...outcome,
+          status: getMarketSyncStatus(),
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Market import failed.';
+        recordAppError('admin_market_import', msg);
+        res.status(500).json({ error: msg });
+      }
+    }
+  );
+
+  app.get(
+    '/api/admin/research-requests',
+    rateLimitMiddleware,
+    requireAdminRole(['super_admin']),
+    async (_req: AdminRequest, res: Response) => {
+      res.json({
+        stats: getResearchRequestStats(),
+        requests: listResearchRequests(60),
+      });
+    }
+  );
+
+  app.get(
+    '/api/admin/errors',
+    rateLimitMiddleware,
+    requireAdminRole(['super_admin']),
+    async (_req: AdminRequest, res: Response) => {
+      res.json({
+        errors: getRecentAppErrors(40),
+      });
+    }
+  );
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -878,6 +1150,7 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`FarmSetu server running on http://0.0.0.0:${PORT}`);
+    startBackgroundSyncScheduler();
   });
 }
 

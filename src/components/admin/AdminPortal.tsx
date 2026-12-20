@@ -53,6 +53,12 @@ import {
   verifyAdminSessionOnServer,
   type VerifiedAdminProfile,
 } from '../../lib/firebase';
+import {
+  AVAILABLE_LANGUAGES,
+  getUiStrings,
+  readStoredLanguage,
+  saveStoredLanguage,
+} from '../../i18n';
 import type {
   AIProviderInfo,
   AdminRole,
@@ -63,12 +69,15 @@ import type {
   FarmerRecordDoc,
   KnowledgeEntryDoc,
   ResearchInsightDoc,
+  SupportedLanguage,
   SystemSettingsDoc,
 } from '../../types/farmsetu';
 import { DailyTrendChart, HorizontalMetricBars, ProportionDonut } from './AdminCharts';
+import { AdminOpsPanel } from './AdminOpsPanel';
 
 type AdminTab =
   | 'overview'
+  | 'ops'
   | 'blogs'
   | 'consultations'
   | 'insights'
@@ -149,7 +158,25 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export const AdminPortal: React.FC = () => {
+interface AdminPortalProps {
+  language?: SupportedLanguage;
+  onLanguageChange?: (lang: SupportedLanguage) => void;
+}
+
+export const AdminPortal: React.FC<AdminPortalProps> = ({
+  language: languageProp,
+  onLanguageChange,
+}) => {
+  const [localLanguage, setLocalLanguage] = useState<SupportedLanguage>(() => readStoredLanguage());
+  const activeLanguage: SupportedLanguage = languageProp ?? localLanguage;
+  const handleLangSwitch = (next: SupportedLanguage) => {
+    setLocalLanguage(next);
+    saveStoredLanguage(next);
+    onLanguageChange?.(next);
+  };
+  const s = getUiStrings(activeLanguage);
+  const adm = s.admin;
+
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [verifiedAdmin, setVerifiedAdmin] = useState<VerifiedAdminProfile | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
@@ -1030,27 +1057,40 @@ export const AdminPortal: React.FC = () => {
     return (
       <div className="min-h-screen bg-[#F3F5EE] text-[#18291E] flex flex-col justify-center py-10 px-4 sm:px-6">
         <div className="max-w-md w-full mx-auto space-y-5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <a
               href="/"
               className="inline-flex items-center gap-1.5 text-xs font-medium text-[#3B4C40] hover:text-[#166534]"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              Return to Farmer Portal
+              {adm.returnToSite}
             </a>
-            <span className="text-xs font-mono-tabular text-[#4E5D52]">/admin</span>
+            <div className="inline-flex rounded-lg border border-[#CED6C8] bg-white p-0.5 text-[11px]">
+              {AVAILABLE_LANGUAGES.map((opt) => (
+                <button
+                  key={opt.code}
+                  type="button"
+                  onClick={() => handleLangSwitch(opt.code)}
+                  className={`px-2 py-1 rounded font-semibold cursor-pointer ${
+                    activeLanguage === opt.code
+                      ? 'bg-[#166534] text-white'
+                      : 'text-[#3B4C40] hover:bg-[#F2F4EF]'
+                  }`}
+                >
+                  {opt.nativeLabel}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="bg-white border border-[#DCE2D7] rounded-2xl p-6 sm:p-8 shadow-sm space-y-6">
             <div className="space-y-1.5">
               <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#166534]">
                 <Lock className="w-4 h-4" />
-                <span>Restricted Governance Portal</span>
+                <span>{adm.restrictedBadge}</span>
               </div>
-              <h1 className="text-2xl font-bold text-[#18291E]">FarmSetu Admin Sign-In</h1>
-              <p className="text-xs text-[#4E5D52] leading-relaxed">
-                Authorised administrators only. Public self-registration is disabled—accounts must be provisioned by the platform owner in Firebase Auth and <code>/admins/{'{uid}'}</code>.
-              </p>
+              <h1 className="text-2xl font-bold text-[#18291E]">{adm.portalTitle}</h1>
+              <p className="text-xs text-[#4E5D52] leading-relaxed">{adm.loginSubtitle}</p>
             </div>
 
             {authError && (
@@ -1070,7 +1110,7 @@ export const AdminPortal: React.FC = () => {
             <form onSubmit={handleLoginSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-[#3B4C40] mb-1">
-                  Administrator Email
+                  {adm.emailLabel}
                 </label>
                 <input
                   type="email"
@@ -1086,7 +1126,7 @@ export const AdminPortal: React.FC = () => {
               {!resetMode && (
                 <div>
                   <label className="block text-xs font-semibold text-[#3B4C40] mb-1">
-                    Password
+                    {adm.passwordLabel}
                   </label>
                   <div className="relative">
                     <input
@@ -1095,7 +1135,7 @@ export const AdminPortal: React.FC = () => {
                       autoComplete="current-password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Enter administrator password"
+                      placeholder="••••••••"
                       className="w-full min-h-[44px] pl-3.5 pr-11 rounded-xl border border-[#CED6C8] bg-[#FAF9F5] text-sm focus:outline-2 focus:outline-[#166534]"
                     />
                     <button
@@ -1115,11 +1155,7 @@ export const AdminPortal: React.FC = () => {
                 disabled={authBusy}
                 className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-[#166534] text-white text-sm font-semibold hover:bg-[#14532D] disabled:opacity-60 transition-colors cursor-pointer"
               >
-                {authBusy
-                  ? 'Verifying...'
-                  : resetMode
-                  ? 'Send Password Reset Email'
-                  : 'Sign In to Admin Portal'}
+                {authBusy ? adm.signingIn : resetMode ? adm.resetBtn : adm.signInBtn}
               </button>
             </form>
 
@@ -1134,15 +1170,15 @@ export const AdminPortal: React.FC = () => {
                 className="text-[#166534] font-medium hover:underline cursor-pointer inline-flex items-center gap-1"
               >
                 <KeyRound className="w-3.5 h-3.5" />
-                {resetMode ? 'Back to Password Sign-In' : 'Forgot / Reset Password'}
+                {resetMode ? adm.backToLogin : adm.forgotPassword}
               </button>
 
               <button
                 type="button"
-                onClick={() => setShowSetupGuide((s) => !s)}
+                onClick={() => setShowSetupGuide((sg) => !sg)}
                 className="text-[#4E5D52] hover:text-[#18291E] hover:underline cursor-pointer"
               >
-                {showSetupGuide ? 'Hide Owner Setup' : 'First-Time Owner Setup'}
+                {adm.setupGuideBtn}
               </button>
             </div>
 
@@ -1181,23 +1217,24 @@ export const AdminPortal: React.FC = () => {
   const canViewConsultations = isSuperAdmin;
 
   const navItems: Array<{ id: AdminTab; label: string; icon: React.ReactNode }> = [
-    { id: 'overview', label: 'Overview Dashboard', icon: <BarChart3 className="w-4 h-4" /> },
-    { id: 'blogs', label: 'Blogs & Articles CMS', icon: <Newspaper className="w-4 h-4" /> },
-    { id: 'consultations', label: 'Farmer Consultations', icon: <Activity className="w-4 h-4" /> },
+    { id: 'overview', label: adm.tabs.overview, icon: <BarChart3 className="w-4 h-4" /> },
+    { id: 'ops', label: adm.tabs.ops, icon: <RefreshCw className="w-4 h-4" /> },
+    { id: 'blogs', label: adm.tabs.blogs, icon: <Newspaper className="w-4 h-4" /> },
+    { id: 'consultations', label: adm.tabs.consultations, icon: <Activity className="w-4 h-4" /> },
     ...(isSuperAdmin
       ? [
           {
             id: 'insights' as const,
-            label: 'Consent & Aggregated Insights',
+            label: adm.tabs.insights,
             icon: <Database className="w-4 h-4" />,
           },
         ]
       : []),
-    { id: 'knowledge', label: 'Knowledge Base', icon: <BookOpen className="w-4 h-4" /> },
-    { id: 'ai', label: 'AI Performance & Cost', icon: <Cpu className="w-4 h-4" /> },
-    { id: 'admins', label: 'Administrators', icon: <Users className="w-4 h-4" /> },
-    { id: 'settings', label: 'System Settings', icon: <Settings className="w-4 h-4" /> },
-    { id: 'audit', label: 'Audit Logs', icon: <ScrollText className="w-4 h-4" /> },
+    { id: 'knowledge', label: adm.tabs.knowledge, icon: <BookOpen className="w-4 h-4" /> },
+    { id: 'ai', label: adm.tabs.ai, icon: <Cpu className="w-4 h-4" /> },
+    { id: 'admins', label: adm.tabs.admins, icon: <Users className="w-4 h-4" /> },
+    { id: 'settings', label: adm.tabs.settings, icon: <Settings className="w-4 h-4" /> },
+    { id: 'audit', label: adm.tabs.audit, icon: <ScrollText className="w-4 h-4" /> },
   ];
 
   return (
@@ -1237,7 +1274,7 @@ export const AdminPortal: React.FC = () => {
             className="w-full min-h-[38px] px-3 rounded-xl border border-[#DCE2D7] text-xs font-medium text-[#3B4C40] hover:bg-[#F2F4EF] flex items-center justify-center gap-1.5"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            Farmer Site
+            {adm.returnToSite}
           </a>
           <button
             type="button"
@@ -1245,7 +1282,7 @@ export const AdminPortal: React.FC = () => {
             className="w-full min-h-[38px] px-3 rounded-xl bg-[#FAF9F5] border border-[#DCE2D7] text-xs font-semibold text-[#991B1B] hover:bg-[#FEF2F2] flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
-            Sign Out
+            {adm.signOut}
           </button>
         </div>
       </aside>
@@ -1274,6 +1311,22 @@ export const AdminPortal: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <div className="hidden sm:inline-flex rounded-lg border border-[#CED6C8] bg-[#FAF9F5] p-0.5 text-[11px]">
+              {AVAILABLE_LANGUAGES.map((opt) => (
+                <button
+                  key={opt.code}
+                  type="button"
+                  onClick={() => handleLangSwitch(opt.code)}
+                  className={`px-2 py-1 rounded font-semibold cursor-pointer ${
+                    activeLanguage === opt.code
+                      ? 'bg-[#166534] text-white'
+                      : 'text-[#3B4C40] hover:bg-[#ECEFE8]'
+                  }`}
+                >
+                  {opt.nativeLabel}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               onClick={() => loadAllAdminData(firebaseUser, verifiedAdmin)}
@@ -1281,14 +1334,14 @@ export const AdminPortal: React.FC = () => {
               className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#DCE2D7] bg-[#FAF9F5] text-xs font-medium text-[#18291E] hover:bg-[#ECEFE8] inline-flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">Refresh</span>
+              <span className="hidden sm:inline">{s.common.refresh}</span>
             </button>
             <button
               type="button"
               onClick={handleSignOut}
               className="lg:hidden min-h-[38px] px-3 py-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-xs font-semibold text-[#991B1B] cursor-pointer"
             >
-              Sign Out
+              {adm.signOut}
             </button>
           </div>
         </header>
@@ -1330,13 +1383,31 @@ export const AdminPortal: React.FC = () => {
                   ))}
                 </nav>
               </div>
-              <a
-                href="/"
-                className="min-h-[40px] px-3 rounded-xl border border-[#DCE2D7] text-xs font-medium text-center flex items-center justify-center gap-1.5"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Return to Farmer Site
-              </a>
+              <div className="space-y-2">
+                <div className="flex rounded-lg border border-[#CED6C8] bg-[#FAF9F5] p-0.5 text-[11px]">
+                  {AVAILABLE_LANGUAGES.map((opt) => (
+                    <button
+                      key={opt.code}
+                      type="button"
+                      onClick={() => handleLangSwitch(opt.code)}
+                      className={`flex-1 px-2 py-1.5 rounded font-semibold cursor-pointer ${
+                        activeLanguage === opt.code
+                          ? 'bg-[#166534] text-white'
+                          : 'text-[#3B4C40]'
+                      }`}
+                    >
+                      {opt.nativeLabel}
+                    </button>
+                  ))}
+                </div>
+                <a
+                  href="/"
+                  className="min-h-[40px] px-3 rounded-xl border border-[#DCE2D7] text-xs font-medium text-center flex items-center justify-center gap-1.5"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  {adm.returnToSite}
+                </a>
+              </div>
             </div>
           </div>
         )}
@@ -2874,6 +2945,8 @@ export const AdminPortal: React.FC = () => {
               </div>
             </div>
           )}
+
+          {activeTab === 'ops' && isSuperAdmin && <AdminOpsPanel language={activeLanguage} />}
         </main>
       </div>
     </div>

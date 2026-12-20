@@ -166,14 +166,27 @@ export interface CropOpportunity {
     | 'Agroforestry'
     | 'Intercropping'
     | 'Agri-Waste Business';
+  suitabilityScore: number;
   cropDuration: string;
-  estimatedCultivationCostInr: string;
-  waterRequirement: string;
   soilSuitability: string;
+  climateCompatibility: string;
+  waterRequirement: string;
+  waterLevelTag: 'Low' | 'Moderate' | 'High';
+  seedAndInputNeeds: string;
+  investmentPerAcreInr: number;
+  expectedYield: string;
+  expectedPriceRangeInr: string;
+  grossRevenuePerAcreInr: number;
+  estimatedExpensesPerAcreInr: number;
+  expectedNetProfitPerAcreInr: number;
+  estimatedCultivationCostInr: string;
+  harvestingAndStorage: string;
   potentialBuyers: string;
   processingOpportunities: string;
   marketRisks: string;
+  riskLevel: 'Low' | 'Moderate' | 'High';
   agronomicNotes: string;
+  assumptionsNote: string;
 }
 
 export interface CropDiscoveryResult {
@@ -216,6 +229,40 @@ export interface AskAssistantResult {
   references: string[];
 }
 
+export interface DeepResearchRequest {
+  topic: string;
+  subject: string;
+  question: string;
+  state: string;
+  district: string;
+  language: SupportedLanguage;
+  attachment?: UploadedFilePayload;
+  verifiedKnowledge?: VerifiedKnowledgeContext[];
+}
+
+export interface DeepResearchResult {
+  analysisMode: 'live_ai' | 'demo_sample';
+  modelUsed: string;
+  executiveSummary: string;
+  keyFindings: string[];
+  practicalOptions: Array<{
+    title: string;
+    approach: string;
+    estimatedCostInr: string;
+    suitability: string;
+    risks: string;
+  }>;
+  implementationRoadmap: string[];
+  economicsAndAssumptions: string;
+  dataGapsAndUncertainties: string;
+  recommendedNextSteps: string[];
+  references: Array<{
+    title: string;
+    source: string;
+    url?: string;
+  }>;
+}
+
 export interface AIProviderInfo {
   id: string;
   name: string;
@@ -233,4 +280,3 @@ export interface AIProvider {
   discoverCrops(req: CropDiscoveryRequest): Promise<CropDiscoveryResult>;
   askAssistant(req: AskAssistantRequest): Promise<AskAssistantResult>;
 }
-

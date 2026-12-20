@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { CloudRain, Droplets, MapPin, Thermometer, Wind } from 'lucide-react';
-import { TRANSLATIONS } from '../i18n/translations';
+import { getLocaleTag, getUiStrings, TRANSLATIONS } from '../i18n';
 import type { SupportedLanguage, WeatherSnapshot } from '../types/farmsetu';
 
 interface LocalInsightsMapSectionProps {
@@ -36,6 +36,9 @@ const DISTRICT_NODES: DistrictNode[] = [
 
 export const LocalInsightsMapSection: React.FC<LocalInsightsMapSectionProps> = ({ language }) => {
   const t = TRANSLATIONS[language];
+  const s = getUiStrings(language);
+  const w = s.weatherMap;
+  const locale = getLocaleTag(language);
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
 
@@ -107,7 +110,7 @@ export const LocalInsightsMapSection: React.FC<LocalInsightsMapSectionProps> = (
     <section id="insights" className="py-12 sm:py-16 border-t border-[#E3E6DE] bg-[#F4F6F1]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
         <div className="max-w-3xl space-y-2">
-          <p className="text-xs font-semibold text-[#166534]">08.5 Regional Agro-Climate Weather</p>
+          <p className="text-xs font-semibold text-[#166534]">{w.eyebrow}</p>
           <h2 className="text-2xl sm:text-3xl font-bold text-[#18291E] text-balance">
             {t.insightsSectionTitle}
           </h2>
@@ -124,7 +127,7 @@ export const LocalInsightsMapSection: React.FC<LocalInsightsMapSectionProps> = (
               <div>
                 <p className="text-xs text-[#166534] font-semibold flex items-center gap-1.5">
                   <MapPin className="w-3.5 h-3.5" />
-                  Selected Agro-Climatic District
+                  {w.selectedDistrict}
                 </p>
                 <h3 className="text-xl font-bold text-[#18291E] mt-0.5">
                   {selectedDistrict.district}, {selectedDistrict.state}
@@ -134,7 +137,7 @@ export const LocalInsightsMapSection: React.FC<LocalInsightsMapSectionProps> = (
 
               <div>
                 <label htmlFor="district-picker" className="block text-xs font-semibold text-[#3B4C40] mb-1">
-                  Switch District Focus
+                  {w.switchDistrict}
                 </label>
                 <select
                   id="district-picker"
@@ -155,9 +158,9 @@ export const LocalInsightsMapSection: React.FC<LocalInsightsMapSectionProps> = (
 
               <div className="rounded-xl bg-[#F4F6F1] border border-[#DCE2D7] p-4 space-y-3">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-[#18291E]">Live Field Weather (Open-Meteo)</span>
+                  <span className="font-semibold text-[#18291E]">{w.liveWeatherTitle}</span>
                   <span className="text-[#4E5D52]">
-                    {weatherLoading ? 'Updating...' : weather?.live ? 'Live feed' : 'Advisory'}
+                    {weatherLoading ? w.updating : weather?.live ? w.liveFeed : w.advisory}
                   </span>
                 </div>
 
@@ -178,13 +181,13 @@ export const LocalInsightsMapSection: React.FC<LocalInsightsMapSectionProps> = (
                     <div className="flex items-center gap-2">
                       <CloudRain className="w-4 h-4 text-[#166534]" />
                       <span className="font-mono-tabular text-xs text-[#3B4C40]">
-                        3d Rain: {weather.rainNext3DaysMm !== null ? `${weather.rainNext3DaysMm} mm` : '--'}
+                        {w.rain3dLabel}: {weather.rainNext3DaysMm !== null ? `${weather.rainNext3DaysMm} mm` : '--'}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
                       <Wind className="w-4 h-4 text-[#166534]" />
                       <span className="font-mono-tabular text-xs text-[#3B4C40]">
-                        Wind: {weather.windKmh !== null ? `${weather.windKmh} km/h` : '--'}
+                        {w.windLabel}: {weather.windKmh !== null ? `${weather.windKmh} km/h` : '--'}
                       </span>
                     </div>
                   </div>
@@ -192,15 +195,73 @@ export const LocalInsightsMapSection: React.FC<LocalInsightsMapSectionProps> = (
               </div>
 
               <div className="rounded-xl bg-[#FAF9F5] border border-[#DCE2D7] p-3.5 text-xs text-[#4E5D52] leading-relaxed">
-                Check 3-day rainfall and wind speed before foliar spraying or top-dressing nitrogen.
+                <strong className="text-[#18291E]">{w.irrigationAdvisory}:</strong>{' '}
+                {weather?.irrigationAdvisory || s.dashboard.noWeatherAlerts}
               </div>
+
+              {weather?.alerts && weather.alerts.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold text-[#18291E]">{w.alertsTitle}</p>
+                  {weather.alerts.map((alert) => (
+                    <div
+                      key={alert.id}
+                      className={`rounded-xl p-3 text-xs border ${
+                        alert.severity === 'warning'
+                          ? 'bg-[#FEF3C7] border-[#FCD34D] text-[#78350F]'
+                          : 'bg-[#F4F6F1] border-[#DCE2D7] text-[#3B4C40]'
+                      }`}
+                    >
+                      <p className="font-bold">{alert.title}</p>
+                      <p className="mt-0.5">{alert.message}</p>
+                      <p className="mt-0.5 font-medium">{alert.actionHint}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             <p className="text-[11px] text-[#4E5D52]">
-              Map tiles &copy; OpenStreetMap contributors. Public weather &amp; agro-zone view only—no farmer records are displayed publicly.
+              {s.dashboard.sourceLabel}: {weather?.source || 'Open-Meteo'}
+              {weather?.updatedAt
+                ? ` · ${w.sourceUpdated} ${new Date(weather.updatedAt).toLocaleString(locale)}`
+                : ''}{' '}
+              · Map tiles &copy; OpenStreetMap contributors.
             </p>
           </div>
         </div>
+
+        {/* 7-Day Forecast Strip */}
+        {weather?.forecast7d && weather.forecast7d.length > 0 && (
+          <div className="rounded-2xl bg-white border border-[#DCE2D7] p-5 space-y-3">
+            <h3 className="text-sm font-bold text-[#18291E]">
+              {w.forecast7dTitle} — {selectedDistrict.district}, {selectedDistrict.state}
+            </h3>
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-xs">
+              {weather.forecast7d.map((day) => (
+                <div
+                  key={day.date}
+                  className="rounded-xl border border-[#ECEFE8] bg-[#FAF9F5] p-3 space-y-1 text-center"
+                >
+                  <p className="font-semibold text-[#3B4C40] font-mono-tabular">
+                    {day.date.slice(5)}
+                  </p>
+                  <p className="font-mono-tabular font-bold text-[#18291E]">
+                    {day.tempMaxC !== null ? `${Math.round(day.tempMaxC)}°` : '--'} /{' '}
+                    <span className="font-normal text-[#607064]">
+                      {day.tempMinC !== null ? `${Math.round(day.tempMinC)}°` : '--'}
+                    </span>
+                  </p>
+                  <p className="font-mono-tabular text-[#166534]">
+                    {day.rainMm !== null ? `${day.rainMm.toFixed(1)} mm` : '--'}
+                  </p>
+                  <p className="font-mono-tabular text-[10px] text-[#607064]">
+                    {day.windMaxKmh !== null ? `${Math.round(day.windMaxKmh)} km/h` : '--'}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );

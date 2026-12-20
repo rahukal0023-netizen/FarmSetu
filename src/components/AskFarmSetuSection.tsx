@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import askAiImg from '../assets/images/ask_ai_agronomist_1797409897089.jpg';
 import { INDIA_STATES_AND_UTS } from '../data/indiaLocations';
-import { TRANSLATIONS } from '../i18n/translations';
+import { getUiStrings, TRANSLATIONS } from '../i18n';
 import type { AskAssistantResult, SupportedLanguage } from '../types/farmsetu';
 import { SolutionComparison } from './SolutionComparison';
 
@@ -32,6 +32,7 @@ const TOPIC_OPTIONS: Array<{ value: TopicOption; en: string; hi: string; mr: str
 
 export const AskFarmSetuSection: React.FC<AskFarmSetuSectionProps> = ({ language }) => {
   const t = TRANSLATIONS[language];
+  const s = getUiStrings(language);
   const [topic, setTopic] = useState<TopicOption>('crop_disease');
   const [crop, setCrop] = useState('');
   const [stateName, setStateName] = useState('Maharashtra');
@@ -42,7 +43,7 @@ export const AskFarmSetuSection: React.FC<AskFarmSetuSectionProps> = ({ language
   const [result, setResult] = useState<AskAssistantResult | null>(null);
 
   const selectedStateEntry = useMemo(
-    () => INDIA_STATES_AND_UTS.find((s) => s.name === stateName) || INDIA_STATES_AND_UTS[0],
+    () => INDIA_STATES_AND_UTS.find((st) => st.name === stateName) || INDIA_STATES_AND_UTS[0],
     [stateName]
   );
 
@@ -70,11 +71,11 @@ export const AskFarmSetuSection: React.FC<AskFarmSetuSectionProps> = ({ language
       });
       const data = await resp.json();
       if (!resp.ok) {
-        throw new Error(data?.error || 'Unable to process your question.');
+        throw new Error(data?.error || s.errors.askFailed);
       }
       setResult(data as AskAssistantResult);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Network error. Please retry.');
+      setErrorMsg(err instanceof Error ? err.message : s.errors.networkRetry);
     } finally {
       setLoading(false);
     }
@@ -85,7 +86,7 @@ export const AskFarmSetuSection: React.FC<AskFarmSetuSectionProps> = ({ language
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
           <div className="lg:col-span-7 space-y-2">
-            <p className="text-xs font-semibold text-[#166534]">02. Ask FarmSetu AI</p>
+            <p className="text-xs font-semibold text-[#166534]">{s.nav.tools['ask-ai'].label}</p>
             <h2 className="text-2xl sm:text-3xl font-bold text-[#18291E] text-balance">
               {t.askAiTitle}
             </h2>

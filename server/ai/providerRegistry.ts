@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { isDataGovConfigured } from '../services/marketSyncService.ts';
 import { GeminiAgriculturalProvider } from './geminiProvider.ts';
 import type { AIProviderInfo } from './types.ts';
 
@@ -116,9 +117,18 @@ export function getRegisteredProviders(): AIProviderInfo[] {
     {
       id: 'open-meteo-weather',
       name: 'Open-Meteo Free Agro-Weather Feed',
-      role: 'Live district temperature, humidity, and 3-day rainfall forecast across all 36 States & UTs',
+      role: 'Live 7-day district forecast & threshold-based rainfall/heat/wind alerts across all 36 States & UTs',
       status: 'connected',
-      details: 'Active no-key public weather API feeding humidity & rain risk context into crop diagnostics.',
+      details: 'Active no-key public weather API feeding humidity, wind, rain risk & irrigation advisories.',
+    },
+    {
+      id: 'agmarknet-data-gov',
+      name: 'AGMARKNET Mandi Prices (data.gov.in)',
+      role: 'Official Indian wholesale mandi min/max/modal prices & historical trends',
+      status: isDataGovConfigured() ? 'connected' : 'not_configured',
+      details: isDataGovConfigured()
+        ? 'DATA_GOV_IN_API_KEY configured; scheduled background sync active.'
+        : 'DATA_GOV_IN_API_KEY not set on server. Live mandi prices honestly marked unavailable until configured.',
     },
     {
       id: 'plantvillage-vision-onnx',

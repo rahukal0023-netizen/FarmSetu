@@ -444,5 +444,63 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if false;
     }
+
+    // --- FarmSetu 2.0 Collections ---
+
+    // Verified Buyers Directory (public read strictly for verified/official_directory; Super Admin manages)
+    match /buyers/{buyerId} {
+      allow get: if isSuperAdmin() ||
+        resource.data.verificationStatus in ['verified', 'official_directory'];
+      allow list: if isSuperAdmin() ||
+        resource.data.verificationStatus in ['verified', 'official_directory'];
+      allow create, update: if isSuperAdmin() &&
+        incoming().keys().hasAll([
+          'buyerId', 'companyName', 'buyerType', 'state', 'district',
+          'cropsBought', 'procurementRequirements', 'verificationStatus',
+          'lastVerifiedDate', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().verificationStatus in ['verified', 'pending_review', 'official_directory'] &&
+        incoming().updatedAt == request.time;
+      allow delete: if isSuperAdmin();
+    }
+
+    // Official Synced Market Prices (public read; Super Admin write only)
+    match /market_prices/{priceId} {
+      allow get, list: if true;
+      allow create, update, delete: if isSuperAdmin();
+    }
+
+    // Market Sync Logs (Super Admin only)
+    match /market_sync_logs/{logId} {
+      allow get, list, create, update, delete: if isSuperAdmin();
+    }
+
+    // Deep Research Requests (Super Admin oversight only; public lookups go through server API stripping contactInfo)
+    match /research_requests/{requestId} {
+      allow get, list, update, delete: if isSuperAdmin();
+      allow create: if false;
+    }
+
+    // 17-Category Knowledge Hub Articles & Sources (public read; Super Admin write)
+    match /knowledge_articles/{articleId} {
+      allow get, list: if true;
+      allow create, update, delete: if isSuperAdmin();
+    }
+
+    match /knowledge_sources/{sourceId} {
+      allow get, list: if true;
+      allow create, update, delete: if isSuperAdmin();
+    }
+
+    // District Agricultural Alerts (public read; Super Admin write)
+    match /agricultural_alerts/{alertId} {
+      allow get, list: if true;
+      allow create, update, delete: if isSuperAdmin();
+    }
+
+    // User Preferences (strictly locked to signed-in owner)
+    match /user_preferences/{prefId} {
+      allow get, list, create, update, delete: if isSignedIn() && request.auth.uid == prefId;
+    }
   }
 }

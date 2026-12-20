@@ -10,6 +10,8 @@ import type {
   CropDiagnosisResult,
   CropDiscoveryRequest,
   CropDiscoveryResult,
+  DeepResearchRequest,
+  DeepResearchResult,
   FarmerDiagnosisRequest,
   ReportAnalysisRequest,
   ReportAnalysisResult,
@@ -22,9 +24,60 @@ const PRIMARY_MODEL = 'gemini-3.5-flash-lite';
 const GEMINI_REQUEST_TIMEOUT_MS = 35_000;
 
 const LANG_LABEL: Record<SupportedLanguage, string> = {
-  en: 'Simple, farmer-friendly English',
-  hi: 'Simple, everyday Hindi (Devanagari script) avoiding heavy academic jargon',
-  mr: 'Simple, everyday Marathi (Devanagari script) avoiding heavy academic jargon',
+  en: 'Simple, natural, farmer-friendly English',
+  hi: 'Simple, natural, everyday Hindi in Devanagari script (हिंदी) avoiding heavy academic jargon; keep scientific names, company names, and API/unit IDs accurate (e.g., ICAR, KVK, NPK, pH, EC, INR)',
+  mr: 'Simple, natural, everyday Marathi in Devanagari script (मराठी) avoiding heavy academic jargon; keep scientific names, company names, and API/unit IDs accurate (e.g., ICAR, KVK, NPK, pH, EC, INR)',
+};
+
+const LOCALIZED_AI_ERRORS: Record<SupportedLanguage, Record<Exclude<DiagnosisErrorCode, 'SERVER_ERROR'>, string>> = {
+  en: {
+    API_NOT_CONFIGURED:
+      'AI service is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
+    INVALID_API_KEY:
+      'AI API key is invalid or lacks permission. Please verify GEMINI_API_KEY in Settings > Secrets.',
+    QUOTA_EXCEEDED:
+      'AI analysis service is temporarily busy or quota-limited. Please wait briefly and try again.',
+    MODEL_UNAVAILABLE:
+      `Configured AI model (${PRIMARY_MODEL}) is currently unavailable. Please try again shortly.`,
+    REQUEST_TIMEOUT:
+      'Analysis timed out before completion. Your inputs are preserved—please try again.',
+    NETWORK_ERROR:
+      'Network interruption while communicating with the AI service. Please try again.',
+    INVALID_AI_RESPONSE:
+      'The AI returned an incomplete or unreadable response. Please try again.',
+  },
+  hi: {
+    API_NOT_CONFIGURED:
+      'सर्वर पर AI सेवा कॉन्फ़िगर नहीं है। Settings > Secrets में GEMINI_API_KEY जोड़ें।',
+    INVALID_API_KEY:
+      'AI API कुंजी अमान्य है या अनुमति नहीं है। कृपया Settings > Secrets में GEMINI_API_KEY जांचें।',
+    QUOTA_EXCEEDED:
+      'AI विश्लेषण सेवा अभी व्यस्त है या सीमा तक पहुँच गई है। कृपया थोड़ी देर बाद पुनः प्रयास करें।',
+    MODEL_UNAVAILABLE:
+      `चयनित AI मॉडल (${PRIMARY_MODEL}) अभी उपलब्ध नहीं है। कृपया कुछ देर बाद प्रयास करें।`,
+    REQUEST_TIMEOUT:
+      'विश्लेषण पूरा होने से पहले समय समाप्त हो गया। आपका डेटा सुरक्षित है—कृपया पुनः प्रयास करें।',
+    NETWORK_ERROR:
+      'AI सेवा से जुड़ते समय नेटवर्क समस्या आई। कृपया पुनः प्रयास करें।',
+    INVALID_AI_RESPONSE:
+      'AI से अधूरा या अस्पष्ट उत्तर मिला। कृपया पुनः प्रयास करें।',
+  },
+  mr: {
+    API_NOT_CONFIGURED:
+      'सर्व्हरवर AI सेवा कॉन्फिगर केलेली नाही. Settings > Secrets मध्ये GEMINI_API_KEY जोडा.',
+    INVALID_API_KEY:
+      'AI API की अवैध आहे किंवा परवानगी नाही. कृपया Settings > Secrets मध्ये GEMINI_API_KEY तपासा.',
+    QUOTA_EXCEEDED:
+      'AI विश्लेषण सेवा सध्या व्यस्त आहे किंवा मर्यादेपर्यंत पोहोचली आहे. कृपया थोड्या वेळाने पुन्हा प्रयत्न करा.',
+    MODEL_UNAVAILABLE:
+      `निवडलेले AI मॉडेल (${PRIMARY_MODEL}) सध्या उपलब्ध नाही. कृपया थोड्या वेळाने प्रयत्न करा.`,
+    REQUEST_TIMEOUT:
+      'विश्लेषण पूर्ण होण्यापूर्वी वेळ संपली. तुमची माहिती सुरक्षित आहे—कृपया पुन्हा प्रयत्न करा.',
+    NETWORK_ERROR:
+      'AI सेवेशी संपर्क साधताना नेटवर्क अडचण आली. कृपया पुन्हा प्रयत्न करा.',
+    INVALID_AI_RESPONSE:
+      'AI कडून अपूर्ण किंवा अस्पष्ट उत्तर मिळाले. कृपया पुन्हा प्रयत्न करा.',
+  },
 };
 
 export type DiagnosisErrorCode =
@@ -51,19 +104,15 @@ export class DiagnosisAiError extends Error {
   }
 }
 
-export function classifyGeminiError(err: unknown): DiagnosisAiError {
+export function classifyGeminiError(err: unknown, language: SupportedLanguage = 'en'): DiagnosisAiError {
   if (err instanceof DiagnosisAiError) return err;
 
+  const langMsgs = LOCALIZED_AI_ERRORS[language] || LOCALIZED_AI_ERRORS.en;
   const rawMsg = err instanceof Error ? err.message : String(err);
   const lower = rawMsg.toLowerCase();
 
   if (rawMsg === 'GEMINI_API_KEY_NOT_CONFIGURED') {
-    return new DiagnosisAiError(
-      'API_NOT_CONFIGURED',
-      503,
-      'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
-      false
-    );
+    return new DiagnosisAiError('API_NOT_CONFIGURED', 503, langMsgs.API_NOT_CONFIGURED, false);
   }
 
   if (
@@ -74,12 +123,7 @@ export function classifyGeminiError(err: unknown): DiagnosisAiError {
     (lower.includes('401') && lower.includes('auth')) ||
     (lower.includes('403') && lower.includes('key'))
   ) {
-    return new DiagnosisAiError(
-      'INVALID_API_KEY',
-      401,
-      'Gemini API key is invalid or lacks permission. Please verify GEMINI_API_KEY in Settings > Secrets.',
-      false
-    );
+    return new DiagnosisAiError('INVALID_API_KEY', 401, langMsgs.INVALID_API_KEY, false);
   }
 
   if (
@@ -94,7 +138,7 @@ export function classifyGeminiError(err: unknown): DiagnosisAiError {
     return new DiagnosisAiError(
       'QUOTA_EXCEEDED',
       lower.includes('429') || lower.includes('quota') ? 429 : 503,
-      'AI analysis service is temporarily busy or quota-limited. Please wait briefly and click Retry Analysis.',
+      langMsgs.QUOTA_EXCEEDED,
       true
     );
   }
@@ -105,24 +149,14 @@ export function classifyGeminiError(err: unknown): DiagnosisAiError {
     lower.includes('is not supported') ||
     (lower.includes('404') && lower.includes('model'))
   ) {
-    return new DiagnosisAiError(
-      'MODEL_UNAVAILABLE',
-      502,
-      `Configured AI model (${PRIMARY_MODEL}) is currently unavailable. Please try again shortly.`,
-      false
-    );
+    return new DiagnosisAiError('MODEL_UNAVAILABLE', 502, langMsgs.MODEL_UNAVAILABLE, false);
   }
 
   if (
     err instanceof Error &&
     (err.name === 'AbortError' || err.name === 'TimeoutError' || lower.includes('timeout') || lower.includes('aborted'))
   ) {
-    return new DiagnosisAiError(
-      'REQUEST_TIMEOUT',
-      504,
-      'Crop analysis timed out before completion. Your uploaded photos are preserved—please click Retry Analysis.',
-      true
-    );
+    return new DiagnosisAiError('REQUEST_TIMEOUT', 504, langMsgs.REQUEST_TIMEOUT, true);
   }
 
   if (
@@ -132,30 +166,23 @@ export function classifyGeminiError(err: unknown): DiagnosisAiError {
     lower.includes('fetch failed') ||
     lower.includes('network')
   ) {
-    return new DiagnosisAiError(
-      'NETWORK_ERROR',
-      502,
-      'Network interruption while communicating with the AI service. Please click Retry Analysis.',
-      true
-    );
+    return new DiagnosisAiError('NETWORK_ERROR', 502, langMsgs.NETWORK_ERROR, true);
   }
 
   if (rawMsg === 'EMPTY_AI_RESPONSE' || rawMsg === 'INVALID_AI_RESPONSE') {
-    return new DiagnosisAiError(
-      'INVALID_AI_RESPONSE',
-      502,
-      'The AI returned an incomplete or unreadable response. Please click Retry Analysis.',
-      true
-    );
+    return new DiagnosisAiError('INVALID_AI_RESPONSE', 502, langMsgs.INVALID_AI_RESPONSE, true);
   }
 
-  const sanitizedMsg = rawMsg.replace(/AIza[0-9A-Za-z\-_]{16,}/g, '[REDACTED_KEY]').replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]');
-  return new DiagnosisAiError(
-    'SERVER_ERROR',
-    500,
-    `Unexpected server error during analysis: ${sanitizedMsg.slice(0, 180)}`,
-    true
-  );
+  const sanitizedMsg = rawMsg
+    .replace(/AIza[0-9A-Za-z\-_]{16,}/g, '[REDACTED_KEY]')
+    .replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]');
+  const prefix =
+    language === 'hi'
+      ? 'विश्लेषण के दौरान अप्रत्याशित सर्वर त्रुटि:'
+      : language === 'mr'
+      ? 'विश्लेषणादरम्यान अनपेक्षित सर्व्हर त्रुटी:'
+      : 'Unexpected server error during analysis:';
+  return new DiagnosisAiError('SERVER_ERROR', 500, `${prefix} ${sanitizedMsg.slice(0, 180)}`, true);
 }
 
 function createGeminiClient(): GoogleGenAI {
@@ -420,32 +447,106 @@ const CROP_DISCOVERY_SCHEMA = {
               'Agri-Waste Business',
             ],
           },
+          suitabilityScore: { type: 'number' },
           cropDuration: { type: 'string' },
-          estimatedCultivationCostInr: { type: 'string' },
-          waterRequirement: { type: 'string' },
           soilSuitability: { type: 'string' },
+          climateCompatibility: { type: 'string' },
+          waterRequirement: { type: 'string' },
+          waterLevelTag: { type: 'string', enum: ['Low', 'Moderate', 'High'] },
+          seedAndInputNeeds: { type: 'string' },
+          investmentPerAcreInr: { type: 'number' },
+          expectedYield: { type: 'string' },
+          expectedPriceRangeInr: { type: 'string' },
+          grossRevenuePerAcreInr: { type: 'number' },
+          estimatedExpensesPerAcreInr: { type: 'number' },
+          expectedNetProfitPerAcreInr: { type: 'number' },
+          estimatedCultivationCostInr: { type: 'string' },
+          harvestingAndStorage: { type: 'string' },
           potentialBuyers: { type: 'string' },
           processingOpportunities: { type: 'string' },
           marketRisks: { type: 'string' },
+          riskLevel: { type: 'string', enum: ['Low', 'Moderate', 'High'] },
           agronomicNotes: { type: 'string' },
+          assumptionsNote: { type: 'string' },
         },
         required: [
           'name',
           'category',
+          'suitabilityScore',
           'cropDuration',
-          'estimatedCultivationCostInr',
-          'waterRequirement',
           'soilSuitability',
+          'climateCompatibility',
+          'waterRequirement',
+          'waterLevelTag',
+          'seedAndInputNeeds',
+          'investmentPerAcreInr',
+          'expectedYield',
+          'expectedPriceRangeInr',
+          'grossRevenuePerAcreInr',
+          'estimatedExpensesPerAcreInr',
+          'expectedNetProfitPerAcreInr',
+          'estimatedCultivationCostInr',
+          'harvestingAndStorage',
           'potentialBuyers',
           'processingOpportunities',
           'marketRisks',
+          'riskLevel',
           'agronomicNotes',
+          'assumptionsNote',
         ],
       },
     },
     riskDisclaimer: { type: 'string' },
   },
   required: ['regionalContext', 'opportunities', 'riskDisclaimer'],
+};
+
+const DEEP_RESEARCH_SCHEMA = {
+  type: 'object',
+  properties: {
+    executiveSummary: { type: 'string' },
+    keyFindings: { type: 'array', items: { type: 'string' } },
+    practicalOptions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          approach: { type: 'string' },
+          estimatedCostInr: { type: 'string' },
+          suitability: { type: 'string' },
+          risks: { type: 'string' },
+        },
+        required: ['title', 'approach', 'estimatedCostInr', 'suitability', 'risks'],
+      },
+    },
+    implementationRoadmap: { type: 'array', items: { type: 'string' } },
+    economicsAndAssumptions: { type: 'string' },
+    dataGapsAndUncertainties: { type: 'string' },
+    recommendedNextSteps: { type: 'array', items: { type: 'string' } },
+    references: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          source: { type: 'string' },
+          url: { type: 'string' },
+        },
+        required: ['title', 'source'],
+      },
+    },
+  },
+  required: [
+    'executiveSummary',
+    'keyFindings',
+    'practicalOptions',
+    'implementationRoadmap',
+    'economicsAndAssumptions',
+    'dataGapsAndUncertainties',
+    'recommendedNextSteps',
+    'references',
+  ],
 };
 
 const ASK_ASSISTANT_SCHEMA = {
@@ -815,8 +916,7 @@ export class GeminiAgriculturalProvider implements AIProvider {
     const executeStream = async () => {
       const stream = await ai.interactions.create({
         model: PRIMARY_MODEL,
-        system_instruction:
-          'You are a senior Indian Agricultural Scientist and Plant Pathologist advising Indian farmers via FarmSetu. Respond concisely, accurately, and safely in the farmer selected language.',
+        system_instruction: `You are a senior Indian Agricultural Scientist and Plant Pathologist advising Indian farmers via FarmSetu. Respond concisely, accurately, and safely strictly in ${LANG_LABEL[req.language]}. Keep JSON schema enum values in exact English.`,
         input: contentBlocks as unknown as string,
         store: false,
         stream: true,
@@ -888,7 +988,7 @@ export class GeminiAgriculturalProvider implements AIProvider {
     try {
       return await runWithTimeout(executeStream(), GEMINI_REQUEST_TIMEOUT_MS, localAbort);
     } catch (err) {
-      throw classifyGeminiError(err);
+      throw classifyGeminiError(err, req.language);
     } finally {
       externalSignal?.removeEventListener('abort', onExternalAbort);
     }
@@ -938,8 +1038,7 @@ CRITICAL RULES:
       const interaction = await runWithTimeout(
         ai.interactions.create({
           model: PRIMARY_MODEL,
-          system_instruction:
-            'You are an ICAR-trained Indian Soil & Water Agronomist. Extract lab values faithfully without fabricating missing numbers, compare against ICAR ranges, and explain clearly to farmers.',
+          system_instruction: `You are an ICAR-trained Indian Soil & Water Agronomist. Extract lab values faithfully without fabricating missing numbers, compare against ICAR ranges, and write all human-readable explanations strictly in ${LANG_LABEL[req.language]}. Keep JSON schema enum values in exact English.`,
           input: contentBlocks as unknown as string,
           store: false,
           response_format: {
@@ -965,7 +1064,7 @@ CRITICAL RULES:
         modelUsed: PRIMARY_MODEL,
       };
     } catch (err) {
-      throw classifyGeminiError(err);
+      throw classifyGeminiError(err, req.language);
     }
   }
 
@@ -976,7 +1075,7 @@ CRITICAL RULES:
     const ai = createGeminiClient();
 
     const promptText = `
-Recommend 4 to 5 realistic, region-appropriate new crop or farm diversification opportunities for an Indian farmer.
+Recommend 6 to 8 realistic, region-appropriate crop and diversification opportunities for an Indian farmer (provide at least 5 and up to 10 only where evidence supports local suitability).
 
 Farmer Profile:
 - District & State: ${req.district}, ${req.state}
@@ -987,10 +1086,14 @@ Farmer Profile:
 - Target Language: ${LANG_LABEL[req.language]}
 
 Requirements:
-1. Cover a diverse mix across Alternative Crops, Medicinal & Aromatic Plants (CIMAP/NMPB), Processing-oriented Crops, High-Value Horticulture, Agroforestry, Intercropping, and Agri-Waste Businesses suited to ${req.district}, ${req.state}.
-2. Provide realistic cultivation cost ranges in INR, crop duration, water needs, soil suitability, potential buyers/mandis, processing/value-addition options, and honest market/agronomic risks.
-3. NEVER guarantee profits or crop prices. Include a clear risk disclaimer.
-4. Write descriptions in ${LANG_LABEL[req.language]} (keep enum category values in exact English schema strings).
+1. Cover a practical mix across Alternative Crops, Intercropping, Medicinal & Aromatic Plants (CIMAP/NMPB), Processing Crops, High-Value Horticulture, Agroforestry, and Agri-Waste micro-enterprises suited to ${req.district}, ${req.state}.
+2. Provide numeric estimates (INR per acre) clearly grounded in typical Indian smallholder budgets:
+   - suitabilityScore (integer 40 to 95 reflecting local soil/water/climate match)
+   - investmentPerAcreInr, estimatedExpensesPerAcreInr, grossRevenuePerAcreInr, expectedNetProfitPerAcreInr (ensure expectedNetProfitPerAcreInr ≈ grossRevenuePerAcreInr - estimatedExpensesPerAcreInr)
+   - expectedYield, expectedPriceRangeInr, seedAndInputNeeds, harvestingAndStorage
+   - assumptionsNote explicitly stating price/yield assumptions and noting these are illustrative planning estimates, NOT guaranteed market returns.
+3. NEVER fabricate fake company buyer contracts or guarantee future prices. Refer to real market types (APMC mandis, FPO collectives, spice boards, processors, NMPB clusters).
+4. Write human-readable fields in ${LANG_LABEL[req.language]} (keep enum strings: category, waterLevelTag, riskLevel in exact English).
 `;
 
     const abortCtrl = new AbortController();
@@ -998,8 +1101,7 @@ Requirements:
       const interaction = await runWithTimeout(
         ai.interactions.create({
           model: PRIMARY_MODEL,
-          system_instruction:
-            'You are an Indian Agricultural Economist and Crop Diversification Specialist (ICAR/KVK/NMPB). Recommend realistic opportunities for smallholders without promising guaranteed profits.',
+          system_instruction: `You are an Indian Agricultural Economist and Crop Diversification Specialist (ICAR/KVK/NMPB). Recommend realistic opportunities for smallholders with honest financial assumptions and never promise guaranteed profits. Write all human-readable text strictly in ${LANG_LABEL[req.language]}.`,
           input: promptText,
           store: false,
           response_format: {
@@ -1008,7 +1110,7 @@ Requirements:
             schema: CROP_DISCOVERY_SCHEMA,
           },
         }),
-        GEMINI_REQUEST_TIMEOUT_MS,
+        40_000,
         abortCtrl
       );
 
@@ -1020,11 +1122,90 @@ Requirements:
       >;
       return {
         ...parsed,
+        opportunities: (parsed.opportunities || []).slice(0, 10).map((opp) => ({
+          ...opp,
+          suitabilityScore: Math.max(30, Math.min(98, Math.round(Number(opp.suitabilityScore) || 65))),
+          investmentPerAcreInr: Math.max(0, Math.round(Number(opp.investmentPerAcreInr) || 0)),
+          estimatedExpensesPerAcreInr: Math.max(0, Math.round(Number(opp.estimatedExpensesPerAcreInr) || 0)),
+          grossRevenuePerAcreInr: Math.max(0, Math.round(Number(opp.grossRevenuePerAcreInr) || 0)),
+          expectedNetProfitPerAcreInr: Math.round(
+            Number(opp.expectedNetProfitPerAcreInr) ||
+              (Number(opp.grossRevenuePerAcreInr) || 0) - (Number(opp.estimatedExpensesPerAcreInr) || 0)
+          ),
+        })),
         analysisMode: 'live_ai',
         modelUsed: PRIMARY_MODEL,
       };
     } catch (err) {
-      throw classifyGeminiError(err);
+      throw classifyGeminiError(err, req.language);
+    }
+  }
+
+  async conductDeepResearch(req: DeepResearchRequest): Promise<DeepResearchResult> {
+    if (!this.isConfigured()) {
+      throw new DiagnosisAiError('API_NOT_CONFIGURED', 503, 'GEMINI_API_KEY is not configured.', false);
+    }
+    const ai = createGeminiClient();
+    const contentBlocks: Array<Record<string, unknown>> = [];
+    if (req.attachment) {
+      contentBlocks.push(buildFileContentBlock(req.attachment));
+    }
+
+    const knowledgeCtx =
+      req.verifiedKnowledge && req.verifiedKnowledge.length > 0
+        ? `\nVerified Knowledge Context:\n${JSON.stringify(req.verifiedKnowledge.slice(0, 5))}`
+        : '';
+
+    contentBlocks.push({
+      type: 'text',
+      text: `Perform a thorough, practical agricultural research briefing for an Indian farmer using verified agronomic knowledge (ICAR, KVK, FAO, ICRISAT, CGIAR, CABI, State Agricultural Universities, CIBRC).
+
+Research Request:
+- Topic: ${req.topic}
+- Subject / Crop: ${req.subject}
+- Location: ${req.district}, ${req.state}, India
+- Detailed Question: ${req.question}
+- Target Language: ${LANG_LABEL[req.language]}
+${knowledgeCtx}
+
+STRICT INSTRUCTIONS:
+1. Respond in ${LANG_LABEL[req.language]} for every readable text field.
+2. Provide at least TWO practical, differentiated options in practicalOptions with honest INR cost ranges and risks.
+3. Explicitly list assumptions and data gaps (do not fabricate yield guarantees, pesticide doses, or private buyer names).
+4. Cite reputable institutions (ICAR, KVK, FAO, ICRISAT, etc.) honestly in references. Only include official URLs you are confident exist (or omit url field if unsure).
+5. Do not promise human expert consultation.`,
+    });
+
+    const abortCtrl = new AbortController();
+    try {
+      const interaction = await runWithTimeout(
+        ai.interactions.create({
+          model: PRIMARY_MODEL,
+          system_instruction: `You are a senior Indian Agricultural Research Scientist preparing an evidence-based structured briefing for FarmSetu. Never invent dosages, guaranteed returns, or unverified citations. Write all human-readable text strictly in ${LANG_LABEL[req.language]}.`,
+          input: contentBlocks as unknown as string,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: DEEP_RESEARCH_SCHEMA,
+          },
+        }),
+        45_000,
+        abortCtrl
+      );
+      const rawText = interaction.output_text?.trim();
+      if (!rawText) throw new Error('EMPTY_AI_RESPONSE');
+      const parsed = extractJsonObject(rawText) as Omit<
+        DeepResearchResult,
+        'analysisMode' | 'modelUsed'
+      >;
+      return {
+        ...parsed,
+        analysisMode: 'live_ai',
+        modelUsed: PRIMARY_MODEL,
+      };
+    } catch (err) {
+      throw classifyGeminiError(err, req.language);
     }
   }
 
@@ -1065,8 +1246,7 @@ STRICT RULES:
       const interaction = await runWithTimeout(
         ai.interactions.create({
           model: PRIMARY_MODEL,
-          system_instruction:
-            'You are a senior Indian ICAR Agronomist and Plant Health Advisor on FarmSetu. Give honest, practical, safe two-option guidance without fabricating chemical doses or guaranteed yields.',
+          system_instruction: `You are a senior Indian ICAR Agronomist and Plant Health Advisor on FarmSetu. Give honest, practical, safe two-option guidance without fabricating chemical doses or guaranteed yields. Write all human-readable text strictly in ${LANG_LABEL[req.language]}.`,
           input: promptText,
           store: false,
           response_format: {
@@ -1096,7 +1276,7 @@ STRICT RULES:
         latencyMs: Date.now() - tStart,
       };
     } catch (err) {
-      throw classifyGeminiError(err);
+      throw classifyGeminiError(err, req.language);
     }
   }
 
@@ -1159,7 +1339,7 @@ ${JSON.stringify(indexedInput)}`;
       }
       return out;
     } catch (err) {
-      throw classifyGeminiError(err);
+      throw classifyGeminiError(err, targetLanguage);
     }
   }
 }

@@ -29,6 +29,24 @@ export interface SolutionDetail {
   references: string[];
 }
 
+export interface WeatherForecastDay {
+  date: string;
+  tempMaxC: number | null;
+  tempMinC: number | null;
+  rainMm: number | null;
+  windMaxKmh: number | null;
+}
+
+export interface AgriAlert {
+  id: string;
+  severity: 'info' | 'advisory' | 'warning';
+  category: 'rainfall' | 'heat' | 'wind' | 'humidity' | 'irrigation';
+  title: string;
+  message: string;
+  actionHint: string;
+  basedOn: string;
+}
+
 export interface WeatherSnapshot {
   district: string;
   state: string;
@@ -36,10 +54,16 @@ export interface WeatherSnapshot {
   lon: number;
   agroZone: string;
   live: boolean;
+  source: string;
+  updatedAt: string;
   currentTempC: number | null;
   humidityPct: number | null;
   windKmh: number | null;
   rainNext3DaysMm: number | null;
+  rainNext7DaysMm?: number | null;
+  forecast7d?: WeatherForecastDay[];
+  alerts?: AgriAlert[];
+  irrigationAdvisory?: string;
   summary: string;
 }
 
@@ -141,14 +165,27 @@ export interface CropOpportunity {
     | 'Agroforestry'
     | 'Intercropping'
     | 'Agri-Waste Business';
+  suitabilityScore: number;
   cropDuration: string;
-  estimatedCultivationCostInr: string;
-  waterRequirement: string;
   soilSuitability: string;
+  climateCompatibility: string;
+  waterRequirement: string;
+  waterLevelTag: 'Low' | 'Moderate' | 'High';
+  seedAndInputNeeds: string;
+  investmentPerAcreInr: number;
+  expectedYield: string;
+  expectedPriceRangeInr: string;
+  grossRevenuePerAcreInr: number;
+  estimatedExpensesPerAcreInr: number;
+  expectedNetProfitPerAcreInr: number;
+  estimatedCultivationCostInr: string;
+  harvestingAndStorage: string;
   potentialBuyers: string;
   processingOpportunities: string;
   marketRisks: string;
+  riskLevel: 'Low' | 'Moderate' | 'High';
   agronomicNotes: string;
+  assumptionsNote: string;
 }
 
 export interface CropDiscoveryResult {
@@ -350,3 +387,254 @@ export interface BlogArticleDoc {
   updatedAt?: unknown;
 }
 
+// --- FarmSetu 2.0 Navigation ---
+export type AppViewId = 'home' | 'crop-advisor' | 'market' | 'knowledge' | 'more';
+
+export type MoreToolId =
+  | 'diagnose'
+  | 'ask-ai'
+  | 'soil-water'
+  | 'profit-calc'
+  | 'weather'
+  | 'buyers'
+  | 'research'
+  | 'crop-guidance'
+  | 'about';
+
+// --- Crop Price Trends & Market Outlook (Historical & Verified Records) ---
+export type MarketRangeKey = '1m' | '3m' | '6m' | '1y' | '3y';
+
+export interface MarketPriceRecord {
+  id: string;
+  commodity: string;
+  variety?: string;
+  grade?: string;
+  state: string;
+  district: string;
+  mandi: string;
+  minPriceInr: number;
+  maxPriceInr: number;
+  modalPriceInr: number;
+  unit: string;
+  arrivalDate: string;
+  source: 'AGMARKNET (data.gov.in)' | 'eNAM Portal' | 'Admin Verified Entry';
+  dataStatus: 'live' | 'cached' | 'historical';
+  fetchedAt: string;
+}
+
+export interface MarketHistoryPoint {
+  date: string;
+  openPriceInr: number;
+  closePriceInr: number;
+  avgModalPriceInr: number;
+  minPriceInr: number;
+  maxPriceInr: number;
+  sampleCount: number;
+}
+
+export interface MarketSeasonalityPoint {
+  monthIndex: number;
+  month: string;
+  avgModalInr: number;
+  sampleCount: number;
+}
+
+export interface MarketHistoryStats {
+  avgInr: number | null;
+  minInr: number | null;
+  maxInr: number | null;
+  earliestInr: number | null;
+  latestInr: number | null;
+  movementInr: number | null;
+  movementPct: number | null;
+  volatilityPct: number | null;
+  tradingDates: number;
+  hasOhlcSpread: boolean;
+}
+
+export interface MarketOutlookSummary {
+  available: boolean;
+  confidence: 'high' | 'moderate' | 'low' | 'unavailable';
+  historicalMinInr: number | null;
+  historicalMaxInr: number | null;
+  historicalAvgInr: number | null;
+  indicativeLowInr: number | null;
+  indicativeHighInr: number | null;
+  recentTrend: 'upward' | 'downward' | 'sideways' | 'unavailable';
+  tradingDates: number;
+  volatilityPct: number | null;
+  methodologyKey: 'iqr_historical' | 'insufficient_history';
+}
+
+export type SellingSignal =
+  | 'consider_selling'
+  | 'monitor_market'
+  | 'compare_nearby_markets'
+  | 'insufficient_history';
+
+export interface MarketComparisonRow {
+  commodity: string;
+  state: string;
+  district: string;
+  mandi: string;
+  minPriceInr: number;
+  maxPriceInr: number;
+  avgModalInr: number;
+  latestModalInr: number;
+  movementPct: number | null;
+  recordCount: number;
+  latestDate: string;
+}
+
+export interface SellingIntelligenceProfile {
+  commodity: string;
+  typicalSeason: Record<SupportedLanguage, string>;
+  peakPeriod: Record<SupportedLanguage, string>;
+  leanPeriod: Record<SupportedLanguage, string>;
+  storageAdvice: Record<SupportedLanguage, string>;
+  demandSupplyFactors: Record<SupportedLanguage, string>;
+  marketChannels: Record<SupportedLanguage, string>;
+  transportNote: Record<SupportedLanguage, string>;
+  signal: SellingSignal;
+  signalBasis: Record<SupportedLanguage, string>;
+  verifiedRecordsCount: number;
+  latestModalInr: number | null;
+}
+
+export interface MarketSyncStatus {
+  configured: boolean;
+  provider: string;
+  resourceId: string;
+  status: 'live' | 'not_configured' | 'cached' | 'error';
+  message: string;
+  lastAttemptAt: string | null;
+  lastSuccessAt: string | null;
+  freshnessMinutes: number;
+  recordCount: number;
+  lastError: string | null;
+}
+
+export interface MarketSyncLogEntry {
+  logId: string;
+  source: string;
+  status: 'success' | 'not_configured' | 'failed';
+  recordsFetched: number;
+  recordsStored: number;
+  duplicatesSkipped: number;
+  message: string;
+  timestamp: string;
+}
+
+// --- 17-Category Practical Agricultural Knowledge Hub ---
+export type KnowledgeHubCategory =
+  | 'Crop cultivation'
+  | 'Soil management'
+  | 'Water and irrigation'
+  | 'Organic and natural farming'
+  | 'Pest and disease management'
+  | 'Greenhouse and protected cultivation'
+  | 'Hydroponics and aquaponics'
+  | 'Agroforestry'
+  | 'Regenerative agriculture'
+  | 'Medicinal and aromatic crops'
+  | 'Horticulture'
+  | 'Agricultural waste utilization'
+  | 'Post-harvest management'
+  | 'Food processing and value addition'
+  | 'Export-oriented agriculture'
+  | 'Farm economics and business planning'
+  | 'Modern agricultural technologies';
+
+export interface KnowledgeHubArticle {
+  id: string;
+  category: KnowledgeHubCategory;
+  title: string;
+  simpleExplanation: string;
+  stepByStepProcess: string[];
+  requiredMaterials: string[];
+  investmentEstimateInr: string;
+  soilAndClimate: string;
+  waterRequirements: string;
+  advantages: string[];
+  disadvantages: string[];
+  commonMistakes: string[];
+  risks: string[];
+  indianSuitability: string;
+  references: Array<{
+    name: string;
+    organization: string;
+    url: string;
+  }>;
+  lastVerifiedDate: string;
+}
+
+// --- Buyer Discovery ---
+export interface BuyerProfile {
+  buyerId: string;
+  companyName: string;
+  buyerType: 'Processor' | 'Food Manufacturer' | 'Exporter' | 'Wholesaler' | 'Bulk Buyer' | 'FPO Federation';
+  state: string;
+  district: string;
+  cropsBought: string[];
+  procurementRequirements: string;
+  minQuantityNote?: string;
+  officialWebsite?: string;
+  enquiryContact?: string;
+  verificationStatus: 'verified' | 'pending_review' | 'official_directory';
+  lastVerifiedDate: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+// --- Deep Research Request System ---
+export type ResearchRequestStatus = 'pending' | 'processing' | 'completed' | 'failed';
+
+export interface ResearchResultStructured {
+  analysisMode: 'live_ai' | 'demo_sample';
+  modelUsed: string;
+  executiveSummary: string;
+  keyFindings: string[];
+  practicalOptions: Array<{
+    title: string;
+    approach: string;
+    estimatedCostInr: string;
+    suitability: string;
+    risks: string;
+  }>;
+  implementationRoadmap: string[];
+  economicsAndAssumptions: string;
+  dataGapsAndUncertainties: string;
+  recommendedNextSteps: string[];
+  references: Array<{
+    title: string;
+    source: string;
+    url?: string;
+  }>;
+}
+
+export interface ResearchRequestDoc {
+  requestId: string;
+  referenceCode: string;
+  farmerName?: string;
+  contactInfo?: string;
+  topic: string;
+  subject: string;
+  state: string;
+  district: string;
+  question: string;
+  language: SupportedLanguage;
+  consentGiven: boolean;
+  hasAttachment?: boolean;
+  status: ResearchRequestStatus;
+  result?: ResearchResultStructured;
+  errorMessage?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SyncErrorLogItem {
+  id: string;
+  module: string;
+  message: string;
+  timestamp: string;
+}

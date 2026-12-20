@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { AlertCircle, Droplets, FileText, Layers, Loader2, ShieldCheck, Upload } from 'lucide-react';
 import { INDIA_STATES_AND_UTS } from '../data/indiaLocations';
-import { TRANSLATIONS } from '../i18n/translations';
+import { getUiStrings, TRANSLATIONS } from '../i18n';
 import { saveConsultationDualLayer } from '../lib/firebase';
 import type {
   ReportAnalysisResult,
@@ -52,6 +52,7 @@ export const SoilWaterAnalyserSection: React.FC<SoilWaterAnalyserSectionProps> =
   onConsultationSaved,
 }) => {
   const t = TRANSLATIONS[language];
+  const s = getUiStrings(language);
   const [reportType, setReportType] = useState<'soil' | 'water'>('soil');
   const [stateName, setStateName] = useState('Maharashtra');
   const [district, setDistrict] = useState('Nagpur');
@@ -64,14 +65,14 @@ export const SoilWaterAnalyserSection: React.FC<SoilWaterAnalyserSectionProps> =
   const [result, setResult] = useState<ReportAnalysisResult | null>(null);
 
   const activeFields = reportType === 'soil' ? SOIL_PARAM_FIELDS : WATER_PARAM_FIELDS;
-  const activeStateObj = INDIA_STATES_AND_UTS.find((s) => s.name === stateName) || INDIA_STATES_AND_UTS[0];
+  const activeStateObj = INDIA_STATES_AND_UTS.find((st) => st.name === stateName) || INDIA_STATES_AND_UTS[0];
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     setErrorMsg(null);
     const f = e.target.files?.[0];
     if (!f) return;
     if (f.size > 10 * 1024 * 1024) {
-      setErrorMsg('Report file exceeds 10 MB limit.');
+      setErrorMsg(s.errors.reportTooLarge);
       return;
     }
     const reader = new FileReader();
@@ -114,7 +115,7 @@ export const SoilWaterAnalyserSection: React.FC<SoilWaterAnalyserSectionProps> =
       });
       const data = await resp.json();
       if (!resp.ok) {
-        throw new Error(data?.error || 'Could not analyse report.');
+        throw new Error(data?.error || s.errors.reportAnalyzeFailed);
       }
       const reportRes = data as ReportAnalysisResult;
       setResult(reportRes);
@@ -141,7 +142,7 @@ export const SoilWaterAnalyserSection: React.FC<SoilWaterAnalyserSectionProps> =
         // Non-blocking receipt save
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to process report.');
+      setErrorMsg(err instanceof Error ? err.message : s.errors.reportAnalyzeFailed);
     } finally {
       setLoading(false);
     }
@@ -152,7 +153,7 @@ export const SoilWaterAnalyserSection: React.FC<SoilWaterAnalyserSectionProps> =
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div className="max-w-3xl space-y-2">
-            <p className="text-xs font-semibold text-[#166534]">05. Soil and Water Guidance</p>
+            <p className="text-xs font-semibold text-[#166534]">{s.nav.tools['soil-water'].label}</p>
             <h2 className="text-2xl sm:text-3xl font-bold text-[#18291E] text-balance">
               {t.reportsSectionTitle}
             </h2>
